@@ -369,6 +369,8 @@ gateway:
     no_previous: "Keine vorherige Nachricht zum Wiederholen."
     unsafe: "Diese Nachricht kann nicht sicher wiederholt werden: {error}"
     failed_unchanged: "Wiederholung fehlgeschlagen; das Transkript wurde nicht verändert."
+    not_kept: "Ich bewahre den ursprünglichen Text von Slack-Nachrichten nicht auf und kann es daher nicht noch einmal versuchen. Bitte sende die Nachricht erneut, einschließlich aller Anhänge."
+    part_not_kept: "Ich bewahre den ursprünglichen Text von Slack-Nachrichten nicht auf, und ein Teil dieser Nachricht fehlt, daher kann ich es nicht noch einmal versuchen. Bitte sende die ganze Nachricht erneut, einschließlich aller Anhänge."
   rollback:
     not_enabled: "Checkpoints sind nicht aktiviert.\nIn config.yaml aktivieren:\n```\ncheckpoints:\n  enabled: true\n```"
     none_found: "Keine Checkpoints für {cwd} gefunden"

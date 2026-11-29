@@ -487,7 +487,7 @@ class GatewayStartupMixin:
         # not due yet, and those still need their timer armed below.
         try:
             from gateway.delivery_ledger import RECOVERED_MARKER, mark_delivered, mark_failed
-            from persistence.authority.coordination import is_withheld_obligation
+            from persistence.authority.coordination import is_withheld_slack_text
         except Exception:
             logger.debug("delivery ledger import failed", exc_info=True)
             return 0
@@ -497,7 +497,7 @@ class GatewayStartupMixin:
                 # Adopted at boot inside its flood wait: its resume flag is cleared with the others, and
                 # the timer armed below sends it once the platform's deadline has passed.
                 continue
-            if is_withheld_obligation(row["platform"], row["content"]):
+            if is_withheld_slack_text(row["platform"], row["content"]):
                 # (fork) The sweeps never claim one; if one is here anyway it stays ``attempting`` and the
                 # next start leaves it until its limits abandon it. Not sent, not settled.
                 logger.warning("obligation %s withheld before send", row["obligation_id"])

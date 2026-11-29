@@ -369,6 +369,8 @@ gateway:
     no_previous: "没有可重试的上一条消息。"
     unsafe: "无法安全地重试该消息：{error}"
     failed_unchanged: "重试失败；转录未改动。"
+    not_kept: "我不会保留 Slack 消息的原文，所以无法重试那条消息。请重新发送，如有附件也请一并发送。"
+    part_not_kept: "我不会保留 Slack 消息的原文，而且那条消息有一部分已经不在了，所以无法重试。请重新发送完整的消息，包括所有附件。"
   rollback:
     not_enabled: "检查点未启用。\n请在 config.yaml 中启用：\n```\ncheckpoints:\n  enabled: true\n```"
     none_found: "未找到 {cwd} 的检查点"

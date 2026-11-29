@@ -405,6 +405,8 @@ gateway:
     no_previous: "Aucun message précédent à réessayer."
     unsafe: "Impossible de réessayer ce message en toute sécurité : {error}"
     failed_unchanged: "Nouvelle tentative échouée ; transcription inchangée."
+    not_kept: "Je ne conserve pas le texte d'origine des messages Slack, je ne peux donc pas réessayer celui-ci. Merci de le renvoyer, avec ses éventuelles pièces jointes."
+    part_not_kept: "Je ne conserve pas le texte d'origine des messages Slack, et une partie de celui-ci a disparu : je ne peux donc pas réessayer. Renvoyez le message en entier, avec ses pièces jointes s'il y en avait."
   rollback:
     not_enabled: "Les points de contrôle ne sont pas activés.\nActivez-les dans config.yaml :\n```\ncheckpoints:\n  enabled: true\n```"
     none_found: "Aucun point de contrôle trouvé pour {cwd}"

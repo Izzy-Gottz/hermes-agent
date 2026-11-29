@@ -591,6 +591,10 @@ class GatewaySessionCommandsMixin:
             handoff, _ = split_user_originated_turn(history[last_user_idx])
         except ValueError as exc:
             return t("gateway.retry.unsafe", error=exc)
+        # (fork) Memoe's Slack cleanup replaced this message's words, or some of them.
+        withheld = await self._withheld_turn(source, session_entry.session_id, history[last_user_idx], last_user_msg)
+        if withheld is not None:
+            return t("gateway.retry.not_kept" if withheld == "all" else "gateway.retry.part_not_kept")
         # Answer the refusals the re-sent turn would hit BEFORE the transcript rewrite: /retry
         # passes the post-command gates as a canonical command, the plain-text re-send does not,
         # and a refusal after the rewrite leaves the transcript shorter and loses the user's turn.
@@ -629,6 +633,13 @@ class GatewaySessionCommandsMixin:
             raw_message=event.raw_message, channel_prompt=event.channel_prompt)
         carry_callback(event, turn)
         return await self._handle_message(turn)
+
+    async def _withheld_turn(self, source, session_id: str, message: dict, text: str) -> Optional[str]:
+        """(fork) ``"all"`` / ``"part"`` when Memoe's cleanup replaced words behind this user turn. Slack only:
+        every other chat never asks."""
+        if getattr(source.platform, "value", None) != "slack":
+            return None
+        return await self.async_session_store.withheld_turn(session_id, message, text)
 
     def _retry_owned_store(self, session_id: str):
         """The routed authority when its store holds both *session_id*'s transcript and its admission

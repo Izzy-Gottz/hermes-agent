@@ -659,6 +659,29 @@ class SessionTranscriptMixin:
                 "empty: %s", session_id, e, exc_info=True)
             raise TranscriptReadError(session_id) from e
 
+    def withheld_turn(self, session_id: str, message: dict[str, Any], text: str) -> Optional[str]:
+        """(fork) ``"all"`` / ``"part"`` when Memoe's Slack cleanup replaced the words of some saved row
+        behind this Slack user turn, else None. Reads the same session :meth:`load_transcript` does."""
+        from persistence.authority.coordination import withheld_slack_turn
+        from persistence.conversation.messages import TranscriptRead, TranscriptView
+        rows, copied = None, True
+        try:
+            session_id = self._follow_reroutes(session_id)
+            store = self._persistence_for_session_id(session_id)
+            session_id = store.lineage.tip(session_id) or session_id
+            # ALL: /undo asks after its rewind, when the turn's rows are no longer active.
+            # Each earlier session compression moved this chat from still holds the rows a joined one stands for
+            # (one read per session: a merged read drops rows it takes for repeats).
+            rows = [row for sid in store.lineage.resume_lineage_ids(session_id)
+                    for row in store.messages.read_transcript(sid, TranscriptRead(view=TranscriptView.ALL))]
+            session = store.sessions.get(session_id)
+            copied = session is None or bool(session.parent_session_id)
+        except Exception as exc:  # health: allow BLE001 -- unknown rows: the text alone decides, and a marker refuses
+            rows = None
+            # The type only: an error's own text could quote a message.
+            logger.debug("could not read the saved rows behind a turn of %s (%s)", session_id, type(exc).__name__)
+        return withheld_slack_turn(rows, message, text, copied=copied)
+
     def retain_refused_turn_for_display(
         self, session_id: str, *, notice: str, boundary_row_id: Optional[int] = None,
     ) -> Optional[dict[str, Any]]:

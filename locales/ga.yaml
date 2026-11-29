@@ -369,6 +369,8 @@ gateway:
     no_previous: "Níl aon teachtaireacht roimhe seo le hath-iarraidh."
     unsafe: "Ní féidir an teachtaireacht sin a ath-iarraidh go sábháilte: {error}"
     failed_unchanged: "Theip ar an ath-iarraidh; níor athraíodh an traschríbhinn."
+    not_kept: "Ní choinním buntéacs na dteachtaireachtaí Slack, mar sin ní féidir liom triail eile a bhaint as an gceann sin. Seol arís é, le do thoil, mar aon le haon cheangaltáin."
+    part_not_kept: "Ní choinním téacs bunaidh theachtaireachtaí Slack, agus tá cuid den cheann sin imithe, mar sin ní féidir liom triail eile a bhaint as. Seol an teachtaireacht iomlán arís, le do thoil, agus aon cheangaltáin san áireamh."
   rollback:
     not_enabled: "Níl seicphointí cumasaithe.\nCumasaigh in config.yaml:\n```\ncheckpoints:\n  enabled: true\n```"
     none_found: "Níor aimsíodh aon seicphointe do {cwd}"

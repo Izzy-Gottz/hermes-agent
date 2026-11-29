@@ -372,6 +372,8 @@ gateway:
     no_previous: "Nincs előző üzenet az újrapróbáláshoz."
     unsafe: "Ezt az üzenetet nem lehet biztonságosan újrapróbálni: {error}"
     failed_unchanged: "Az újrapróbálás nem sikerült; az átirat változatlan."
+    not_kept: "Nem őrzöm meg a Slack-üzenetek eredeti szövegét, ezért ezt nem tudom újrapróbálni. Kérlek, küldd el újra, az esetleges mellékletekkel együtt."
+    part_not_kept: "Nem őrzöm meg a Slack-üzenetek eredeti szövegét, és annak egy része már hiányzik, ezért nem tudom újra megpróbálni. Kérlek, küldd el újra a teljes üzenetet, a mellékletekkel együtt."
   rollback:
     not_enabled: "Az ellenőrzőpontok nincsenek bekapcsolva.\nKapcsold be a config.yaml fájlban:\n```\ncheckpoints:\n  enabled: true\n```"
     none_found: "Nem található ellenőrzőpont ehhez: {cwd}"

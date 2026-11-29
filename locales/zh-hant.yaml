@@ -369,6 +369,8 @@ gateway:
     no_previous: "沒有可重試的上一則訊息。"
     unsafe: "無法安全地重試該訊息：{error}"
     failed_unchanged: "重試失敗；轉錄內容未變更。"
+    not_kept: "我不會保留 Slack 訊息的原文，所以無法重試那則訊息。請重新傳送，如有附件也請一併傳送。"
+    part_not_kept: "我不會保留 Slack 訊息的原文，而且那則訊息有一部分已經不在了，所以無法重試。請重新傳送完整的訊息，包括所有附件。"
   rollback:
     not_enabled: "檢查點未啟用。\n請在 config.yaml 中啟用：\n```\ncheckpoints:\n  enabled: true\n```"
     none_found: "找不到 {cwd} 的檢查點"

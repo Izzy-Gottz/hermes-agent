@@ -16,7 +16,7 @@ from typing import Any, Callable, Optional, TypeVar
 from persistence.authority.coordination import (
     OBLIGATION_FLOOD_MARKER, OBLIGATION_MAX_ATTEMPTS, OBLIGATION_MAX_ROWS, OBLIGATION_RECONNECTED_MARKER,
     OBLIGATION_RETENTION_SECONDS, OBLIGATION_STALE_AFTER_SECONDS, ClaimedObligation, FailedObligationRow, OwnerStamp,
-    RecordedOwner, RetryCandidate, RetryDue, flood_not_before, is_flood_error, is_withheld_obligation,
+    RecordedOwner, RetryCandidate, RetryDue, flood_not_before, is_flood_error, is_withheld_slack_text,
 )
 from sqlite_support import add_column_if_missing
 
@@ -228,7 +228,7 @@ class DeliveryObligationVerbs:
                         """UPDATE delivery_obligations
                            SET state='abandoned', updated_at=? WHERE obligation_id=?""", (now, oid))
                     continue
-                if is_withheld_obligation(platform, content):
+                if is_withheld_slack_text(platform, content):
                     withheld.append(oid)  # neither claimed nor adopted: unchanged until the limits abandon it
                     continue
                 if ((deliverable_platforms is not None and platform not in deliverable_platforms)
@@ -312,7 +312,7 @@ class DeliveryObligationVerbs:
                            WHERE obligation_id=? AND state='failed'
                              AND owner_pid IS ? AND owner_started_at IS ?""", owner_guard)
                     continue
-                if is_withheld_obligation(row_platform, content):
+                if is_withheld_slack_text(row_platform, content):
                     withheld.append(oid)
                     continue
                 if now < item.not_before:
@@ -349,7 +349,7 @@ class DeliveryObligationVerbs:
         return tuple(FailedObligationRow(platform=platform, adapter_profile=adapter_profile, updated_at=updated_at,
                                          last_error=last_error, attempts=attempts, created_at=created_at)
                      for platform, adapter_profile, updated_at, last_error, attempts, created_at, content in rows
-                     if not is_withheld_obligation(platform, content))
+                     if not is_withheld_slack_text(platform, content))
 
     # The owner stamps of rows still awaiting delivery: pending, attempting or failed.
     def list_obligation_owners(self) -> frozenset[RecordedOwner]:

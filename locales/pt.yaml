@@ -369,6 +369,8 @@ gateway:
     no_previous: "Não há mensagem anterior para tentar novamente."
     unsafe: "Não é possível tentar essa mensagem novamente com segurança: {error}"
     failed_unchanged: "Falha na nova tentativa; a transcrição não foi alterada."
+    not_kept: "Não guardo o texto original das mensagens do Slack, por isso não posso tentar essa novamente. Envie-a de novo, por favor, com os anexos, se houver."
+    part_not_kept: "Não guardo o texto original das mensagens do Slack e uma parte dessa já não existe, por isso não posso tentar de novo. Envie a mensagem completa outra vez, incluindo quaisquer anexos."
   rollback:
     not_enabled: "Os checkpoints não estão ativados.\nAtiva-os em config.yaml:\n```\ncheckpoints:\n  enabled: true\n```"
     none_found: "Não foram encontrados checkpoints para {cwd}"

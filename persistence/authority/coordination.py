@@ -123,14 +123,44 @@ OBLIGATION_RETENTION_SECONDS = 7 * 24 * 60 * 60
 #: Rows the obligation prune keeps.
 OBLIGATION_MAX_ROWS = 500
 # (fork) What Memoe's Slack cleanup writes over the words it removes (``MARKER`` in Memoe's
-# moe-no-verbatim handler). An owed reply that is exactly this is not a reply: it is never claimed or sent.
+# moe-no-verbatim handler). Text that is exactly this is nobody's words: it is never sent as an owed reply
+# and never run again by /retry. This is the fork's only copy.
 OBLIGATION_WITHHELD_SLACK_TEXT = "[slack: no verbatim copy kept — Moe keeps what it learned, not what was said]"
 
 
-def is_withheld_obligation(platform: Any, content: Any) -> bool:
-    """Whether a stored owed reply is only the Slack cleanup's marker. The stored text alone decides,
-    before any recovered-reply prefix; a reply that quotes the marker is a reply."""
+def is_withheld_slack_text(platform: Any, content: Any) -> bool:
+    """Whether a Slack chat's stored text (an owed reply, a saved message) is only the cleanup's marker.
+    The stored text alone decides, before any recovered-reply prefix; text that quotes the marker is not it."""
     return platform == "slack" and isinstance(content, str) and content.strip() == OBLIGATION_WITHHELD_SLACK_TEXT
+
+
+def withheld_slack_turn(rows: Optional[Sequence[Any]], message: Mapping[str, Any], text: str, *,
+                        copied: bool = False) -> Optional[str]:
+    """``"all"`` / ``"part"`` when the cleanup's marker stands for any saved row of this Slack user turn, else None.
+
+    A read joins user rows that got no reply, and the join itself records whose rows they were
+    (``message_uid``, ``_absorbed_message_uids``); those ids choose the rows here, never the text. The text
+    decides only when the ids cannot name every row (a store whose old rows have no id yet; a chat
+    *copied* from another, where /branch saves a joined turn as one new row): then a blank-line-separated
+    part that is exactly the marker refuses."""
+    absorbed = message.get("_absorbed_message_uids")
+    uids = {u for u in (message.get("message_uid"), *(absorbed if isinstance(absorbed, (list, tuple)) else ()))
+            if isinstance(u, str) and u}
+    users = [row for row in rows or () if row.role == "user"]
+    # Whether any saved copy of each row is the marker. Compaction saves a joined turn as one row (it records
+    # the ids it absorbed), which is never proof for the rows it stands for, unless all of it was replaced.
+    marked: dict[str, bool] = {}
+    for row in users:
+        is_marker = is_withheld_slack_text("slack", row.content)
+        if row.message_uid in uids and (is_marker or not row.absorbed_message_uids):
+            marked[row.message_uid] = marked.get(row.message_uid, False) or is_marker
+    parts = [is_withheld_slack_text("slack", part) for part in text.strip().split("\n\n")]
+    if any(marked.values()):
+        return "all" if (all(marked.values()) and uids <= marked.keys()) or all(parts) else "part"
+    if copied or not uids or not uids <= marked.keys() or any(not row.message_uid for row in users):
+        if any(parts):
+            return "all" if all(parts) else "part"
+    return None
 
 
 #: The marker a claimed reconnect replay carries.
