@@ -45,6 +45,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import secrets
 import struct
 import sys
@@ -226,6 +227,21 @@ class ExtensionLink:
             self._pending.pop(rid, None)
 
 
+_LOG_OP = re.compile(r"op (\S+) ([a-z]+)")
+_LOG_METHOD = re.compile(r'"method":"([A-Za-z.]+)"')
+
+
+def log_text(text: Any) -> str:
+    """What the bridge log may keep of an extension's line. Extensions up to 0.2.3 put the start
+    of each command's arguments in it, which is what was typed and the pages opened, and the
+    store updates an extension on its own schedule; so the arguments are dropped here too."""
+    line = str(text)
+    if op := _LOG_OP.match(line):
+        method = _LOG_METHOD.search(line) if op.group(2) == "cdp" else None
+        return f"op {op.group(1)} {op.group(2)}" + (f" {method.group(1)}" if method else "")
+    return re.sub(r"[a-z][a-z0-9+.-]*://\S+", "<url>", line, flags=re.IGNORECASE)[:500]
+
+
 class CDPRelay:
     """Browser-level CDP endpoint whose only pages are the tabs in Moe's group."""
 
@@ -345,7 +361,7 @@ class CDPRelay:
                 try:
                     if not self.log_path.exists() or self.log_path.stat().st_size < 1_000_000:
                         with open(self.log_path, "a", encoding="utf-8") as fh:
-                            fh.write(f"{time.strftime('%H:%M:%S')} {str(msg.get('text'))[:500]}\n")
+                            fh.write(f"{time.strftime('%H:%M:%S')} {log_text(msg.get('text'))}\n")
                 except OSError:
                     pass
             return

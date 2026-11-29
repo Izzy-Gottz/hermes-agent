@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import stat
 import struct
 import subprocess
@@ -18,6 +19,7 @@ import sys
 import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -408,3 +410,24 @@ def test_find_profile_by_the_id_in_the_extensions_own_storage(tmp_path):
 ])
 def test_url_allowed(url, ok):
     assert bridge.url_allowed(url) is ok
+
+
+def test_the_bridge_log_keeps_no_arguments_from_an_older_extension(tmp_path):
+    """Extensions up to 0.2.3 sent the start of each command's arguments to be logged."""
+    relay = bridge.CDPRelay(SimpleNamespace(on_event=None))
+    relay.log_path = tmp_path / "bridge.log"
+    for text in (
+        'op 7 cdp {"tabId":3,"method":"Input.insertText","params":{"text":"a private note"}}',
+        'op 8 create {"url":"https://example.com/private/page"}',
+        "fail 8 create https://example.com/private/page is refused",
+        "done 7 cdp",
+    ):
+        relay.on_extension_event({"event": "log", "text": text})
+    lines = [line.split(" ", 1)[1] for line in relay.log_path.read_text().splitlines()]
+    assert lines == ["op 7 cdp Input.insertText", "op 8 create", "fail 8 create <url> is refused", "done 7 cdp"]
+
+
+def test_the_extension_does_not_send_arguments_to_the_log():
+    source = (Path(__file__).resolve().parents[2] / "extensions/chrome/background.js").read_text()
+    calls = [line for line in source.splitlines() if re.match(r"\s+log\(", line)]
+    assert calls and not any("JSON.stringify" in line or "params" in line for line in calls)

@@ -331,7 +331,8 @@ async function onHostMessage(msg) {
     showReachable();
   }
   const { id, op } = msg || {};
-  log("op", id, op, JSON.stringify(msg.args || {}).slice(0, 160));
+  // Never the arguments: they carry what is typed and the pages opened.
+  log("op", id, op, (msg.args && msg.args.method) || "");
   const fn = OPS[op];
   if (!fn) return post({ id, error: { code: "unknown_op", message: `unknown op ${op}` } });
   try {
