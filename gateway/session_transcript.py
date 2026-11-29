@@ -533,18 +533,23 @@ class SessionTranscriptMixin:
 
     def rewrite_transcript(
         self, session_id: str, messages: list[dict[str, Any]], active_only: bool = False,
-        reject_active_turn_lease: bool = False) -> bool:
+        reject_active_turn_lease: bool = False, expected_rows=None) -> bool:
         """Replace a session's transcript (/retry, /compress). DESTRUCTIVE by default:
         ``active_only=False`` DELETEs every row incl. soft-archived compaction history (pass
         ``active_only=True`` for sessions that may carry archived rows). True when the write lands
         or there is no DB, False on failure — callers committing a destructive change on top
         (/compress repointing) must check it. ``reject_active_turn_lease`` is for user-initiated
-        rewrites that do not own the cross-process turn lease."""
+        rewrites that do not own the cross-process turn lease. (fork) ``expected_rows`` (:meth:`active_rows`)
+        raises ``ActiveRowsChanged``, nothing written, unless the chat still holds exactly those rows."""
         store = self._persistence_for_session_id(session_id)
         if not store:
             return True
+        from persistence.core.errors import ActiveRowsChanged
+        pinned = {} if expected_rows is None else {"expected_rows": expected_rows}
         from persistence.conversation.messages import NewMessage, ReplaceMode
         with self._get_transcript_drain_lock():
+            if pinned:
+                self.require_unmoved(session_id)
             try:
                 # Even when the current agent doesn't "own" persistence, the session on disk may already
                 # carry compaction-archived rows — e.g. after a model switch or a /restore, both of which
@@ -560,7 +565,9 @@ class SessionTranscriptMixin:
                 replaced = store.messages.replace_transcript(
                     session_id, [NewMessage.from_live(message) for message in messages],
                     ReplaceMode.PRESERVE_EXISTING_ARCHIVE if active_only else ReplaceMode.DESTRUCTIVE,
-                    reject_active_turn_lease=reject_active_turn_lease)
+                    reject_active_turn_lease=reject_active_turn_lease, **pinned)
+            except ActiveRowsChanged:
+                raise
             except Exception as e:
                 logger.debug("Failed to rewrite transcript in DB: %s", e)
                 return False
@@ -659,6 +666,21 @@ class SessionTranscriptMixin:
                 "empty: %s", session_id, e, exc_info=True)
             raise TranscriptReadError(session_id) from e
 
+    def require_unmoved(self, session_id: str) -> None:
+        """(fork) Raise ``ActiveRowsChanged`` when :meth:`load_transcript` would read another session for this id."""
+        from persistence.core.errors import ActiveRowsChanged
+        current = self._follow_reroutes(session_id)
+        store = self._persistence_for_session_id(current)
+        if current != session_id or (store and (store.lineage.tip(session_id) or session_id) != session_id):
+            raise ActiveRowsChanged(session_id)
+
+    def active_rows(self, session_id: str):
+        """(fork) The chat's active rows exactly as stored, for one later write to compare (None: no store).
+        Take it before reading the chat, so any change after it refuses the write, and ``clear`` it after."""
+        self.require_unmoved(session_id)
+        store = self._persistence_for_session_id(session_id)
+        return store.messages.read_active_rows(session_id) if store else None
+
     def withheld_turn(self, session_id: str, message: dict[str, Any], text: str) -> Optional[str]:
         """(fork) ``"all"`` / ``"part"`` when Memoe's Slack cleanup replaced the words of some saved row
         behind this Slack user turn, else None. Reads the same session :meth:`load_transcript` does."""
@@ -709,23 +731,29 @@ class SessionTranscriptMixin:
             return {"retained": True}
 
     def rewind_session(
-        self, session_id: str, n: int = 1, *, require_retryable_composite: bool = False,
+        self, session_id: str, n: int = 1, *, require_retryable_composite: bool = False, expected_rows=None,
     ) -> Optional[dict[str, Any]]:
         """Back up ``n`` user turns via soft-delete (``active=0``), mirroring CLI ``/undo [N]``.
         Returns ``{"rewound_count", "turns_undone", "target_text", "undo_since"}`` or ``None`` (no DB / no rewindable
         turn / persistence failure); ``n`` clamps to the oldest user turn. ``require_retryable_composite``
         is the gateway ``/retry`` guard: the selected turn must be a composite carrier whose live payload
         is losslessly replayable as text — that replay-policy ``ValueError`` propagates so /retry can
-        explain why the carrier is unsafe."""
+        explain why the carrier is unsafe. (fork) ``expected_rows``: as in :meth:`rewrite_transcript`."""
         store = self._persistence_for_session_id(session_id)
         if not store:
             return None
         from persistence.conversation.messages import RewindTargetUnavailable
+        from persistence.core.errors import ActiveRowsChanged
+        pinned = {} if expected_rows is None else {"expected_rows": expected_rows}
         with self._get_transcript_drain_lock():
+            if pinned:
+                self.require_unmoved(session_id)
             try:
                 outcome = store.messages.rewind_user_turn(
                     session_id, -max(n, 1), require_retryable=require_retryable_composite,
-                    require_composite=require_retryable_composite)
+                    require_composite=require_retryable_composite, **pinned)
+            except ActiveRowsChanged:
+                raise
             except RewindTargetUnavailable as e:
                 logger.debug("rewind_session: %s", e)
                 return None

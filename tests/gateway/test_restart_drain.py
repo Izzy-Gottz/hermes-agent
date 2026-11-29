@@ -753,7 +753,7 @@ async def test_drain_suppress_skips_home_channel_keeps_session_ping(tmp_path, mo
     sent_chat_ids = {chat_id for chat_id, _content, _meta in adapter.sent_calls}
     assert "999" in sent_chat_ids
     assert "home-42" not in sent_chat_ids
-    assert "shutting down" in adapter.sent[0]
+    assert "I have to stop for a moment" in adapter.sent[0]  # (fork) the plain-language notice
 
 
 

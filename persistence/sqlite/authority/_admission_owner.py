@@ -10,7 +10,7 @@ import json
 import sqlite3
 
 from persistence.authority.admissions import ActiveReplace, CarrierRewind, RetryRewriteRefused
-from persistence.core.errors import AuthorityRefusal
+from persistence.core.errors import ActiveRowsChanged, AuthorityRefusal
 from session_rules.api_payloads import compacted_api_payload
 from session_rules.automation import folded_payload
 
@@ -128,13 +128,15 @@ def _retry_rewrite(holder, conn, rewrite):
             rewind_in_transaction(holder, conn, rewrite.session_id, rewrite.target_row_id,
                                   preserve_compaction_handoff=True,
                                   expected_active_ids=list(rewrite.expected_active_ids),
-                                  expected_target_content=rewrite.expected_target_content)
+                                  expected_target_content=rewrite.expected_target_content,
+                                  expected_rows=rewrite.expected_rows)
         elif isinstance(rewrite, ActiveReplace):
             from ..conversation._store.messages import replace_messages_in_transaction
             replace_messages_in_transaction(holder, conn, rewrite.session_id, [dict(m) for m in rewrite.messages],
                                             active_only=True, reject_active_turn_lease=True,
-                                            expected_active_ids=list(rewrite.expected_active_ids))
-    except (AuthorityRefusal, sqlite3.OperationalError):
+                                            expected_active_ids=list(rewrite.expected_active_ids),
+                                            expected_rows=rewrite.expected_rows)
+    except (AuthorityRefusal, ActiveRowsChanged, sqlite3.OperationalError):
         raise  # gate refusals and writer contention keep their own handling
     except Exception as exc:
         raise RetryRewriteRefused(rewrite.session_id, str(exc)) from exc

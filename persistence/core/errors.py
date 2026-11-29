@@ -15,6 +15,7 @@ from typing import Literal, Optional
 from .identity import SessionId
 
 __all__ = [
+    "ActiveRowsChanged",
     "MUTATION_GUARD_REFUSALS",
     "PERSISTENCE_ERROR_CAUSES",
     "STORE_FAILURES",
@@ -184,6 +185,12 @@ class HeldRowRewritten(_SessionConflict, RuntimeError):
     """A compaction commit found a held row already rewritten in place by another writer; nothing written, and the newer generation keeps the session."""
 
     default_message = "a held row of session {session_id} was rewritten in place before the commit"
+
+
+class ActiveRowsChanged(_SessionConflict, RuntimeError):
+    """(fork) A ``/retry`` rewrite found its chat's active rows, or the chat itself, changed since they were read; nothing written."""
+
+    default_message = "session {session_id} changed since it was read"
 
 
 class PruneRowUnresolved(_SessionConflict, RuntimeError):

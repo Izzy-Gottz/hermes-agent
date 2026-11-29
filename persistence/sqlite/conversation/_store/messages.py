@@ -11,6 +11,8 @@ from session_rules.turns import (
     sanitize_context, MESSAGE_UID, TOOL_CALL_UIDS, index_tool_call_uids, message_uid_or_none, resolve_tool_call_uid,
     mint_uid, coalesce_tool_call_id,
 )
+from persistence.conversation.active_rows import ActiveRows
+from persistence.core.errors import ActiveRowsChanged
 from persistence.sqlite._state.common import _ended_by_compression, _json_or
 from persistence.sqlite._holder import StoreHolder
 from persistence.sqlite._schema_ddl import (
@@ -25,7 +27,7 @@ from persistence.sqlite.conversation._store.identity import (
     _tool_call_uids_json, _uid_list,
 )
 from persistence.sqlite.conversation._store.messages_sql import (
-    DISPLAY_VISIBLE_SQL, _ACTIVE_IDS_SQL, _ARCHIVE_ACTIVE_SQL, _BUMP_GENERATION_SQL, _DELETE_COMPRESSION_LOCK_SQL,
+    DISPLAY_VISIBLE_SQL, _ACTIVE_IDS_SQL, _ACTIVE_ROWS_SQL, _ARCHIVE_ACTIVE_SQL, _BUMP_GENERATION_SQL, _DELETE_COMPRESSION_LOCK_SQL,
     _DISPLAY_ACTIVE_CLAUSE, _DISPLAY_INDEX_MISSING_SQL, _DISPLAY_META_ROW_SQL, _INSERT_MESSAGE_SQL, _INVALID,
     _LIVE_IDENTITY_SQL, _MESSAGE_SCHEMA_KEYS, _MESSAGE_WRITE_COLUMNS, _RESET_COUNTERS_SQL, _SET_CODEX_REASONING_SQL,
     _SET_COUNTERS_SQL, _SET_DISPLAY_META_SQL, _SHADOWED_CHECKPOINT_ROWS_SQL, _TURN_LEASE_ROW_SQL, _coerce_timestamp,
@@ -648,7 +650,8 @@ def _drop_shadowed_checkpoint_rows(holder: StoreHolder, conn, session_id: str, c
 
 
 def replace_messages(holder: StoreHolder, session_id: str, messages: list[dict[str, Any]], active_only: bool = False,
-    archive_dropped: bool = False, reject_active_turn_lease: bool = False) -> None:
+    archive_dropped: bool = False, reject_active_turn_lease: bool = False,
+    expected_rows: Optional[ActiveRows] = None) -> None:
     """Atomically replace a session's messages (/retry, /undo, /compress). DESTRUCTIVE by default (rows
     DELETEd, leave FTS). ``active_only`` spares soft-archived rows (needed with in-place compaction).
     ``archive_dropped`` SOFT-archives live rows rewind-style: what rewind/edit/regenerate must use, since
@@ -670,8 +673,27 @@ def replace_messages(holder: StoreHolder, session_id: str, messages: list[dict[s
     def _do(conn):
         replace_messages_in_transaction(holder,
             conn, session_id, messages, active_only=active_only, archive_dropped=archive_dropped,
-            reject_active_turn_lease=reject_active_turn_lease)
+            reject_active_turn_lease=reject_active_turn_lease, expected_rows=expected_rows)
     _execute_transcript_write(holder, _do, messages)
+
+
+def read_active_rows(holder: StoreHolder, session_id: str) -> ActiveRows:
+    """(fork) Every column of the session's active rows, as stored (``ActiveRows``)."""
+    with holder._read_ctx() as conn:
+        cursor = conn.execute(_ACTIVE_ROWS_SQL, (session_id,))
+        return ActiveRows(str(holder.db_path), session_id, [column[0] for column in cursor.description], cursor)
+
+
+def check_active_rows(holder: StoreHolder, conn, session_id: str, expected: ActiveRows) -> None:
+    """(fork) Refuse, inside the caller's write transaction and before it changes a row, unless every active row
+    is still exactly as *expected* read it."""
+    cursor = conn.execute(_ACTIVE_ROWS_SQL, (session_id,))
+    try:
+        same = expected.matches(str(holder.db_path), session_id, [column[0] for column in cursor.description], cursor)
+    finally:
+        cursor.close()  # a refusal stops part way: no statement stays open on the writer
+    if not same:
+        raise ActiveRowsChanged(session_id)
 
 
 def clear_messages(holder: StoreHolder, session_id: str) -> None:
@@ -685,7 +707,8 @@ def clear_messages(holder: StoreHolder, session_id: str) -> None:
 def replace_messages_in_transaction(holder: StoreHolder, conn, session_id: str, messages: list[dict[str, Any]], *,
                                     active_only: bool = False, archive_dropped: bool = False,
                                     reject_active_turn_lease: bool = False,
-                                    expected_active_ids: Optional[list[int]] = None) -> None:
+                                    expected_active_ids: Optional[list[int]] = None,
+                                    expected_rows: Optional[ActiveRows] = None) -> None:
     """:meth:`replace_messages` inside the caller's write transaction (the gateway ``/retry``
     rewrite commits in its re-send's own admission). ``expected_active_ids`` pins the active set
     the replacement was computed from: a row committed since refuses (``RuntimeError``)."""
@@ -698,6 +721,8 @@ def replace_messages_in_transaction(holder: StoreHolder, conn, session_id: str, 
     if expected_active_ids is not None and [
             int(row[0]) for row in conn.execute(_ACTIVE_IDS_SQL, (session_id,))] != expected_active_ids:
         raise RuntimeError("active transcript changed before the rewrite could be persisted")
+    if expected_rows is not None:
+        check_active_rows(holder, conn, session_id, expected_rows)
     kept = kept_tool_calls = 0
     if archive_dropped:
         # Only the first len(messages)+1 live rows matter: the prefix to match plus the row whose
@@ -1841,7 +1866,8 @@ def _split_rewind_target(holder: StoreHolder, target_row: dict[str, Any], expect
 
 def rewind_to_message(holder: StoreHolder, session_id: str, target_message_id: int, *, preserve_compaction_handoff: bool = False,
                       expected_active_ids: Optional[list[int]] = None,
-                      expected_target_content: Any = None) -> dict[str, Any]:
+                      expected_target_content: Any = None,
+                      expected_rows: Optional[ActiveRows] = None) -> dict[str, Any]:
     """Soft-delete (``active=0``) every message with id >= *target_message_id*, target included (the caller
     pre-fills it as the next prompt). Returns ``{"rewound_count", "target_message", "new_head_id"}``, plus
     ``replacement_message_id`` with ``preserve_compaction_handoff`` (archives a composite summary carrier,
@@ -1854,7 +1880,8 @@ def rewind_to_message(holder: StoreHolder, session_id: str, target_message_id: i
         target_row, ids, head_id, replacement_id = rewind_in_transaction(
             holder, conn, session_id, target_message_id,
             preserve_compaction_handoff=preserve_compaction_handoff,
-            expected_active_ids=expected_active_ids, expected_target_content=expected_target_content)
+            expected_active_ids=expected_active_ids, expected_target_content=expected_target_content,
+            expected_rows=expected_rows)
         # The scaffold insert stamped a ``message_uid``; read it back in the same txn so the
         # caller can address the new head by its durable identity.
         replacement_uid = replacement_id and conn.execute(

@@ -10,6 +10,7 @@ from persistence.sqlite._state.errors import classify_persistence_error
 from persistence import (
     CooldownRestoreRefused, PersistenceError, RewindRefused, RowVisibility, SessionRowMissing,
 )
+from persistence.conversation.active_rows import ActiveRows
 from persistence.conversation.messages import (
     AnchoredView, AnchoredWindow, BatchAppendProgress, BatchAppendResult, CompactionResult, CompressionCooldown, ConversationMessage,
     ConversationPeer, ConversationRequest, ConversationRevision, CooldownSnapshot, DelegationDelivery,
@@ -40,7 +41,7 @@ from ._store.messages import (
     find_pr_url_messages, get_active_message_ids, get_active_message_watermark, get_message_role, get_messages,
     get_messages_around, get_messages_as_conversation, get_resume_conversations, has_gateway_input_owner,
     has_platform_message_id, latest_conversation_boundary, latest_conversation_role, latest_message_row_id,
-    message_count, purge_stale_tool_call_markers, replace_messages, resolve_active_row_id,
+    message_count, purge_stale_tool_call_markers, read_active_rows, replace_messages, resolve_active_row_id,
     set_latest_matching_message_display_kind, set_message_reaction, set_user_message_content, take_unseen_reactions,
 )
 from ._store.messages_sql import _parse_tool_calls
@@ -338,7 +339,8 @@ class SQLiteMessageRepository:
                                                        dict(metadata)))
 
     def replace_transcript(self, session_id: SessionId, messages: Sequence[NewMessage], mode: ReplaceMode, *,
-                           reject_active_turn_lease: bool = False) -> ReplaceResult:
+                           reject_active_turn_lease: bool = False,
+                           expected_rows: Optional[ActiveRows] = None) -> ReplaceResult:
         holder = self._store.holder()
         dicts = [_message_dict(m) for m in messages]
         for msg in dicts:  # a replace stamps no ownership version on a row it keeps
@@ -347,7 +349,7 @@ class SQLiteMessageRepository:
             replace_messages(holder,
                 session_id, dicts, active_only=mode is ReplaceMode.PRESERVE_EXISTING_ARCHIVE,
                 archive_dropped=mode is ReplaceMode.ARCHIVE_DROPPED,
-                reject_active_turn_lease=reject_active_turn_lease)
+                reject_active_turn_lease=reject_active_turn_lease, expected_rows=expected_rows)
             kept = any(m.get("timestamp") is None or not m.get("message_uid") for m in dicts)
             stored = {int(r["id"]): r for r in get_messages(holder, session_id)} if kept else {}
         return ReplaceResult(rows=tuple(_stamp(m, stored) for m in dicts))
@@ -359,12 +361,14 @@ class SQLiteMessageRepository:
 
     def rewind_user_turn(self, session_id: SessionId, user_ordinal: int, *,
                          warm_history: Optional[Sequence[Mapping[str, Any]]] = None, require_retryable: bool = False,
-                         require_composite: bool = False, adopt_row_ids: bool = False) -> UserTurnRewind:
+                         require_composite: bool = False, adopt_row_ids: bool = False,
+                         expected_rows: Optional[ActiveRows] = None) -> UserTurnRewind:
         holder = self._store.holder()
         with _refusals(holder, session_id):
             outcome = rewind_user_turn(holder,
                 session_id, user_ordinal, warm_history=None if warm_history is None else [dict(m) for m in warm_history],
-                require_retryable=require_retryable, require_composite=require_composite, adopt_row_ids=adopt_row_ids)
+                require_retryable=require_retryable, require_composite=require_composite, adopt_row_ids=adopt_row_ids,
+                expected_rows=expected_rows)
         return UserTurnRewind(prefix=tuple(outcome.prefix), live_view=outcome.live_view, live_text=outcome.live_text,
                               rewound_count=outcome.rewound_count, turns_undone=outcome.turns_undone)
 
@@ -506,6 +510,11 @@ class SQLiteMessageRepository:
         holder = self._store.holder()
         with _refusals(holder, session_id):
             return tuple(MessageId(i) for i in get_active_message_ids(holder, session_id))
+
+    def read_active_rows(self, session_id: SessionId) -> ActiveRows:
+        holder = self._store.holder()
+        with _refusals(holder, session_id):
+            return read_active_rows(holder, session_id)
 
     def active_watermark(self, session_id: SessionId) -> Watermark:
         holder = self._store.holder()

@@ -52,6 +52,8 @@ STOP_PATH_MODULES = (
     "tools.delegate_tool_resumable", "persistence.sqlite.services", "tools.browser_session",
     "tools.browser_session_cloud", "tools.browser_launcher", "tui_gateway.launch_profile_policy",
     "hermes_cli.update_pause_record", "hermes_cli.plugins_session_env", "agent.terminal_env_registry",
+    # (fork) browser cleanup's own modules
+    "tools.browser_kept_limits", "tools.browser_tool_fidelity", "tools.browser_tool_real_profile",
 )
 
 

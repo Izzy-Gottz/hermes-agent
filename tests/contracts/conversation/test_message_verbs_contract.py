@@ -11,6 +11,7 @@ from datetime import UTC, datetime
 import pytest
 
 from persistence import CompressionClosed, HeldRowRewritten, PruneRowStale, PruneRowUnresolved, RowVisibility, TurnLeaseLost
+from persistence.core.errors import ActiveRowsChanged
 from persistence.core.identity import MessageId, SessionId
 from persistence.conversation.messages import (
     HeldMessage,
@@ -21,6 +22,7 @@ from persistence.conversation.messages import (
     TranscriptRead,
     TranscriptView,
     Watermark,
+    ReplaceMode,
 )
 from persistence.conversation.sessions import END_REASON_COMPRESSION, NewSession
 from tests.contracts.conftest import require_capability
@@ -73,6 +75,33 @@ def test_active_message_ids_are_the_live_rows_in_order(backend, scope_a):
     summary = repo.compact(S, [msg("SUMMARY", 9, "assistant")])
     assert repo.active_message_ids(S) == summary.row_ids
     assert repo.active_message_ids(SessionId("nobody")) == ()
+
+
+def test_a_rewrite_given_the_rows_it_read_refuses_after_any_change(backend, scope_a, scope_b):
+    """(fork) ``read_active_rows`` / ``expected_rows``: same ids, changed content."""
+    ids = dialogue(backend, scope_a)
+    repo = backend.open(scope_a).messages
+    held = repo.read_active_rows(S)
+    before = repo.read_transcript(S)
+    assert repo.set_user_message_content(S, next(r.id for r in before if r.role == "user"), "cleaned")
+    changed = repo.read_transcript(S)
+    assert changed != before and repo.active_message_ids(S) == tuple(ids)
+    with pytest.raises(ActiveRowsChanged):
+        repo.replace_transcript(S, [msg("x", 1)], ReplaceMode.PRESERVE_EXISTING_ARCHIVE, expected_rows=held)
+    with pytest.raises(ActiveRowsChanged):
+        repo.rewind_user_turn(S, 1, expected_rows=held)
+    assert repo.read_transcript(S) == changed
+    # Another profile's rows never match, and a cleared copy matches nothing.
+    backend.open(scope_b)
+    with pytest.raises(ActiveRowsChanged):
+        repo.replace_transcript(S, [], ReplaceMode.PRESERVE_EXISTING_ARCHIVE, expected_rows=backend.open(scope_b).messages.read_active_rows(S))
+    cleared = repo.read_active_rows(S)
+    cleared.clear()
+    with pytest.raises(ActiveRowsChanged):
+        repo.replace_transcript(S, [], ReplaceMode.PRESERVE_EXISTING_ARCHIVE, expected_rows=cleared)
+    assert repo.read_transcript(S) == changed
+    repo.replace_transcript(S, [msg("x", 1)], ReplaceMode.PRESERVE_EXISTING_ARCHIVE, expected_rows=repo.read_active_rows(S))
+    assert [r.content for r in repo.read_transcript(S)] == ["x"]
 
 
 def test_append_completion_note_is_once_per_admission_over_the_lineage(backend, scope_a):

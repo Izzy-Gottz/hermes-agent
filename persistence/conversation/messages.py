@@ -15,6 +15,7 @@ from typing import Any, Callable, ContextManager, Iterator, Mapping, MutableMapp
 from ..core.conventions import RowVisibility
 from ..core.errors import PersistenceError
 from ..core.identity import JsonValue, MessageId, SessionId
+from .active_rows import ActiveRows
 
 __all__ = [
     "CONTENT_JSON_PREFIX",
@@ -979,7 +980,7 @@ class MessageRepository(Protocol):
         """Record an unviewed completion's note once as a ``user`` row, keyed by ``admission_id`` (stored as ``metadata.completion_admission``) over the compression lineage, with the guards of ``append_delegation_delivery``."""
         ...
 
-    def replace_transcript(self, session_id: SessionId, messages: Sequence[NewMessage], mode: ReplaceMode, *, reject_active_turn_lease: bool = False) -> ReplaceResult:
+    def replace_transcript(self, session_id: SessionId, messages: Sequence[NewMessage], mode: ReplaceMode, *, reject_active_turn_lease: bool = False, expected_rows: Optional[ActiveRows] = None) -> ReplaceResult:
         """Replace the live transcript with ``messages`` per ``mode`` in one transaction, counters reset to the replacement. With ``reject_active_turn_lease`` a live compression lock (``CompressionInProgress``) or live turn lease (``TurnLeaseLost``) refuses and a stale one is removed; a session ended by compression raises ``CompressionClosed``."""
         ...
 
@@ -987,7 +988,7 @@ class MessageRepository(Protocol):
         """Delete every stored row of the session, whatever its visibility, and set its message and tool-call counters to zero in one transaction. No write guard applies, so a session ended by compression is cleared too; a missing session is a no-op."""
         ...
 
-    def rewind_user_turn(self, session_id: SessionId, user_ordinal: int, *, warm_history: Optional[Sequence[Mapping[str, Any]]] = None, require_retryable: bool = False, require_composite: bool = False, adopt_row_ids: bool = False) -> UserTurnRewind:
+    def rewind_user_turn(self, session_id: SessionId, user_ordinal: int, *, warm_history: Optional[Sequence[Mapping[str, Any]]] = None, require_retryable: bool = False, require_composite: bool = False, adopt_row_ids: bool = False, expected_rows: Optional[ActiveRows] = None) -> UserTurnRewind:
         """Deactivate the ``user_ordinal``-th user-originated turn of the active transcript and every later active row (negative ordinals count from the newest), keeping a composite carrier's handoff scaffold as the new head. Runs the ``plan_user_turn_rewind`` checks, then one write that pins the planned active ids and target content (``RewindRefused`` on a change) under the transcript write guards."""
         ...
 
@@ -1060,6 +1061,10 @@ class MessageRepository(Protocol):
 
     def active_message_ids(self, session_id: SessionId) -> tuple[MessageId, ...]:
         """The session's active row ids in order."""
+        ...
+
+    def read_active_rows(self, session_id: SessionId) -> ActiveRows:
+        """(fork) An in-memory copy of every stored value of the session's active rows. Given back as ``expected_rows``, the write refuses with ``ActiveRowsChanged``, changing nothing, unless the same session of the same store still holds exactly those rows."""
         ...
 
     def active_watermark(self, session_id: SessionId) -> Watermark:

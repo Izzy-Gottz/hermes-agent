@@ -8,10 +8,11 @@ Owner-memory checks arrive as data: ``gate`` is the ``GateRefusal`` the caller d
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum, StrEnum
 from typing import TYPE_CHECKING, Any, Literal, NewType, Protocol, runtime_checkable
 
+from ..conversation.active_rows import ActiveRows
 from ..core.errors import AuthorityRefusal, Conflict
 from .vocabulary import STEERING
 
@@ -200,7 +201,8 @@ class CarrierRewind:
     session_id: str
     target_row_id: int
     expected_active_ids: tuple[int, ...]
-    expected_target_content: Any
+    expected_target_content: Any = field(repr=False)  # (fork) the message's text
+    expected_rows: ActiveRows | None = field(default=None, repr=False)  # (fork) and every row holds what was read
 
 
 @dataclass(frozen=True, slots=True)
@@ -208,8 +210,9 @@ class ActiveReplace:
     """The ``/retry`` replacement of the active transcript: the active rows become ``messages``, when the active ids are still ``expected_active_ids``."""
 
     session_id: str
-    messages: tuple[Mapping[str, Any], ...]
+    messages: tuple[Mapping[str, Any], ...] = field(repr=False)  # (fork) the chat's text
     expected_active_ids: tuple[int, ...]
+    expected_rows: ActiveRows | None = field(default=None, repr=False)  # (fork) and every row holds what was read
 
 
 #: The ``/retry`` transcript rewrite ``admit`` runs inside the admission write.

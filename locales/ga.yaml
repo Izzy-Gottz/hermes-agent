@@ -371,6 +371,7 @@ gateway:
     failed_unchanged: "Theip ar an ath-iarraidh; níor athraíodh an traschríbhinn."
     not_kept: "Ní choinním buntéacs na dteachtaireachtaí Slack, mar sin ní féidir liom triail eile a bhaint as an gceann sin. Seol arís é, le do thoil, mar aon le haon cheangaltáin."
     part_not_kept: "Ní choinním téacs bunaidh theachtaireachtaí Slack, agus tá cuid den cheann sin imithe, mar sin ní féidir liom triail eile a bhaint as. Seol an teachtaireacht iomlán arís, le do thoil, agus aon cheangaltáin san áireamh."
+    changed: "D'athraigh an comhrá seo agus mé ag ullmhú don atriail, mar sin ní dhearna mé aon rud. Bain triail eile as, le do thoil."
   rollback:
     not_enabled: "Níl seicphointí cumasaithe.\nCumasaigh in config.yaml:\n```\ncheckpoints:\n  enabled: true\n```"
     none_found: "Níor aimsíodh aon seicphointe do {cwd}"

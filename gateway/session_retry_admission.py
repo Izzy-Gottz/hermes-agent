@@ -24,11 +24,19 @@ _bound: ContextVar[Optional[RetryRewrite]] = ContextVar('retry_rewrite', default
 class RetryRewrite:
     """One ``/retry`` rewrite, applied at most once by the re-send's admission write."""
     store: Any  # the authority's storage handle: only an admission on that store takes the binding
-    rewrite: TranscriptRewrite
+    rewrite: Optional[TranscriptRewrite] = field(repr=False)  # holds the transcript's text
     source: Any  # the re-send's own SessionSource object: only that admission takes the binding
     on_commit: Callable[[], None]  # on the loop, once the admission that applied it committed
     applied: bool = False
     taken: bool = field(default=False, repr=False)
+
+    def release(self) -> None:
+        """(fork) Free the transcript text: tasks the turn starts inherit this binding's context, so
+        resetting it alone keeps the text alive."""
+        rows = self.rewrite.expected_rows if self.rewrite is not None else None
+        self.rewrite = None
+        if rows is not None:
+            rows.release()
 
 
 def bind(rewrite: RetryRewrite):
@@ -47,4 +55,6 @@ def take(event, store) -> Optional[RetryRewrite]:
             or rewrite.store is not store):
         return None
     rewrite.taken = True
+    if rewrite.rewrite.expected_rows is not None:
+        rewrite.rewrite.expected_rows.hold()  # (fork) the shielded write outlives a cancelled /retry
     return rewrite

@@ -550,7 +550,7 @@ async def test_a_cleanup_between_the_two_reads_of_a_summary_row_runs_nothing(cha
     c.runner._retry_readmission_reply = clean_after_first_read
     replies = await c.say("/retry")
     assert len(cleaned) == 1 and len(replies) == 1
-    assert replies == [t("gateway.retry.failed_unchanged", lang="en")] and c.calls == []
+    assert replies == [NOT_KEPT] and c.calls == []
     assert c.rows() == cleaned[0]
 
 

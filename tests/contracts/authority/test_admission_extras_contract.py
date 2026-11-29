@@ -5,6 +5,7 @@ from __future__ import annotations
 import pytest
 
 from persistence import AuthorityRefusal, FenceStale
+from persistence.core.errors import ActiveRowsChanged
 from persistence.authority.admissions import ActiveReplace, ApiTargetClaim, CarrierRewind, GateRefusal, QueuedReplacement, RetryRewriteRefused
 from session_rules.automation import FOLDED_COMPLETION_TEXT
 from persistence.authority.vocabulary import ADMISSION_QUEUE_MAX
@@ -154,3 +155,24 @@ def test_carrier_rewind_on_a_moved_transcript_is_refused(backend, scope_a):
         _admit(store, epoch, "retry", rewrite=CarrierRewind(SESSION, target_row_id=int(target), expected_active_ids=(int(target) + 1,), expected_target_content="ask"))
     assert store.admissions.list(session_id=SESSION) == []
     assert [r.content for r in store.messages.read_transcript(SESSION)] == ["ask"]
+
+
+def test_a_retry_rewrite_whose_rows_changed_is_refused_with_its_admission(backend, scope_a):
+    """(fork) The row ids are the same, so only the full comparison can tell."""
+    store = backend.open(scope_a)
+    epoch = _seed(store)
+    asked = store.messages.append(SESSION, NewMessage(role="user", content="first"))
+    store.messages.append(SESSION, NewMessage(role="assistant", content="answer"))
+    held, pinned = store.messages.read_active_rows(SESSION), tuple(store.messages.active_message_ids(SESSION))
+    assert store.messages.set_user_message_content(SESSION, asked, "cleaned")
+    assert tuple(store.messages.active_message_ids(SESSION)) == pinned
+    kept = ({"role": "user", "content": "first"},)
+    with pytest.raises(ActiveRowsChanged):
+        _admit(store, epoch, "retry", rewrite=ActiveReplace(SESSION, messages=kept, expected_active_ids=pinned, expected_rows=held))
+    with pytest.raises(ActiveRowsChanged):
+        _admit(store, epoch, "retry", rewrite=CarrierRewind(SESSION, target_row_id=int(asked), expected_active_ids=pinned, expected_target_content="cleaned", expected_rows=held))
+    assert store.admissions.list(session_id=SESSION) == []
+    assert [r.content for r in store.messages.read_transcript(SESSION)] == ["cleaned", "answer"]
+    again = ActiveReplace(SESSION, messages=kept, expected_active_ids=pinned, expected_rows=store.messages.read_active_rows(SESSION))
+    assert _admit(store, epoch, "retry", rewrite=again)[1]
+    assert [r.content for r in store.messages.read_transcript(SESSION)] == ["first"]

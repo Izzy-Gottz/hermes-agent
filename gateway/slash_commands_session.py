@@ -557,7 +557,25 @@ class GatewaySessionCommandsMixin:
     # ------------------------------------------------------------------ /retry, /undo
 
     async def _handle_retry_command(self, event: MessageEvent) -> str:
-        """Handle /retry command - re-send the last user message."""
+        """Handle /retry command - re-send the last user message. (fork) Its rewrite puts back rows it read
+        before, so the write refuses unless they are all still as they were (``ActiveRows``): Memoe's Slack
+        cleanup can replace words in between."""
+        from persistence.core.errors import ActiveRowsChanged
+        session_entry = await self.async_session_store.get_or_create_session(event.source)
+        try:
+            expected = await self.async_session_store.active_rows(session_entry.session_id)
+        except ActiveRowsChanged:
+            return t("gateway.retry.changed")
+        except Exception as exc:
+            logger.debug("/retry could not read the rows of %s (%s)", session_entry.session_id, type(exc).__name__)
+            return history_unreadable()
+        try:
+            return await self._retry_expected(event, session_entry, expected)
+        finally:
+            if expected is not None:
+                expected.clear()
+
+    async def _retry_expected(self, event: MessageEvent, session_entry, expected) -> str:
         # The canonical projection skips bookkeeping rows (role=user + display_kind) and pure
         # handoffs while still recognizing a real ask embedded in a compaction carrier.
         from session_rules.turns import (
@@ -565,8 +583,8 @@ class GatewaySessionCommandsMixin:
             user_originated_turn_view,
         )
 
+        from persistence.core.errors import ActiveRowsChanged
         source = event.source
-        session_entry = await self.async_session_store.get_or_create_session(source)
         # Under a session authority the rewrite commits in the re-send's own admission, fenced on
         # the active rows read here (before the transcript, so any later write fails the fence).
         owned = self._retry_owned_store(session_entry.session_id)
@@ -602,9 +620,21 @@ class GatewaySessionCommandsMixin:
         if readmission_reply is not None:
             return readmission_reply
 
+        read_text = last_user_msg
+
+        async def refused(reply="changed"):
+            # The words this turn had may be what changed: then say that instead.
+            now = await self._withheld_turn(source, session_entry.session_id, history[last_user_idx], read_text)
+            return t("gateway.retry." + {"all": "not_kept", "part": "part_not_kept"}.get(now, reply))
+
         if owned:
-            return await self._retry_in_admission(
-                event, session_entry, owned, pinned, truncated, last_user_msg, handoff is not None)
+            try:
+                await self.async_session_store.require_unmoved(session_entry.session_id)
+                return await self._retry_in_admission(event, session_entry, owned, pinned, truncated, last_user_msg,
+                                                      handoff is not None, expected, refused)
+            except ActiveRowsChanged:
+                return await refused()
+        checked = {} if expected is None else {"expected_rows": expected}
         if handoff is not None:
             # Composite carrier (one row = retained summary + live ask): the carrier-aware rewind
             # archives it and inserts the pure scaffold atomically, reselecting the latest carrier
@@ -613,16 +643,26 @@ class GatewaySessionCommandsMixin:
                 # Plain turns keep the existing rewrite path below; #84078 owns its separate
                 # archive_dropped/prefix-CAS semantics.
                 rewind_result = await self.async_session_store.rewind_session(
-                    session_entry.session_id, 1, require_retryable_composite=True)
+                    session_entry.session_id, 1, require_retryable_composite=True, **checked)
+            except ActiveRowsChanged:
+                return await refused()
             except ValueError as exc:
                 return t("gateway.retry.unsafe", error=exc)
             if rewind_result is None:
-                return t("gateway.retry.failed_unchanged")
+                return await refused("failed_unchanged")
             last_user_msg = rewind_result["target_text"]
-        # active_only preserves the active=0/compacted=1 archive left by in-place compaction.
-        elif not await self.async_session_store.rewrite_transcript(
-            session_entry.session_id, truncated, active_only=True, reject_active_turn_lease=True):
-            return t("gateway.retry.failed_unchanged")
+        else:
+            # active_only preserves the active=0/compacted=1 archive left by in-place compaction.
+            try:
+                rewritten = await self.async_session_store.rewrite_transcript(
+                    session_entry.session_id, truncated, active_only=True, reject_active_turn_lease=True,
+                    **checked)
+            except ActiveRowsChanged:
+                return await refused()
+            if not rewritten:
+                return await refused("failed_unchanged")
+        if expected is not None:
+            expected.clear()  # the re-sent turn can run for a long time
         session_entry.last_prompt_tokens = 0  # transcript was truncated
         self._record_model_friction("retry", source, session_entry.session_id)
         # The re-sent turn is the /retry event's own turn, built on its authenticated source: carry
@@ -655,7 +695,7 @@ class GatewaySessionCommandsMixin:
         return authority if owner is not None and store is not None and store.scope == owner.scope else None
 
     async def _retry_in_admission(self, event, session_entry, authority, pinned, truncated, resend_text,
-                                  composite: bool) -> Optional[str]:
+                                  composite: bool, expected, refused) -> Optional[str]:
         """Plan the rewrite, bind it to the re-send and let ``admit_native`` commit both in one write
         (``gateway.session_retry_admission``). A refusal leaves the transcript as it was; a
         transcript changed since the read refuses both."""
@@ -673,18 +713,18 @@ class GatewaySessionCommandsMixin:
                                                -1, require_retryable=True, require_composite=True)
             except ValueError as exc:
                 if isinstance(exc, RewindTargetUnavailable):
-                    return t("gateway.retry.failed_unchanged")
+                    return await refused("failed_unchanged")
                 return t("gateway.retry.unsafe", error=exc)
             except RuntimeError:  # the history changed under the plan, or the target has no row id
                 logger.debug("/retry carrier plan refused for %s", session_id, exc_info=True)
-                return t("gateway.retry.failed_unchanged")
+                return await refused("failed_unchanged")
             if plan.expected_active_ids != pinned:
-                return t("gateway.retry.failed_unchanged")
+                return await refused("failed_unchanged")
             resend_text = plan.live_text
             planned = CarrierRewind(session_id, plan.target_row_id, tuple(plan.expected_active_ids),
-                                    plan.expected_target_content)
+                                    plan.expected_target_content, expected)
         else:
-            planned = ActiveReplace(session_id, tuple(dict(m) for m in truncated), tuple(pinned))
+            planned = ActiveReplace(session_id, tuple(dict(m) for m in truncated), tuple(pinned), expected)
 
         def committed():
             self.session_store._clear_dirty_transcript(session_id)
@@ -700,7 +740,7 @@ class GatewaySessionCommandsMixin:
             return await self._handle_message(turn)
         except RetryRewriteRefused as exc:
             logger.info("/retry refused with the transcript unchanged for %s: %s", session_id, exc)
-            return t("gateway.retry.failed_unchanged")
+            return await refused("failed_unchanged")
         except AuthorityRefusal as exc:
             if not rewrite.applied and exc.reason == 'runtime_draining':
                 # The drain began after the pre-check: the re-send was refused, nothing rewritten.
@@ -708,6 +748,8 @@ class GatewaySessionCommandsMixin:
             raise
         finally:
             retry_admission.unbind(token)
+            if not rewrite.taken:  # a write that took it frees it when it ends
+                rewrite.release()
 
     def _retry_readmission_reply(self, source: SessionSource, resend_text: str) -> Optional[str]:
         """Refusal the /retry re-send would meet in ``_handle_message``, if any — checked before the

@@ -63,6 +63,8 @@ _DISPLAY_INDEX_MISSING_SQL = ("SELECT 1 FROM messages WHERE session_id = ?" + _D
                               + " AND (display_order IS NULL OR display_identity IS NULL) LIMIT 1")
 
 
+# (fork) Every column, so one added later is compared too (read_active_rows / check_active_rows).
+_ACTIVE_ROWS_SQL = "SELECT * FROM messages WHERE session_id = ? AND active = 1 ORDER BY id"
 _ACTIVE_IDS_SQL = "SELECT id FROM messages WHERE session_id = ? AND active = 1 ORDER BY id"
 
 

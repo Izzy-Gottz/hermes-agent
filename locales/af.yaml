@@ -371,6 +371,7 @@ gateway:
     failed_unchanged: "Herprobeer het misluk; transkripsie is nie verander nie."
     not_kept: "Ek hou nie die oorspronklike teks van Slack-boodskappe nie, so ek kan nie daardie een weer probeer nie. Stuur dit asseblief weer, met enige aanhegsels."
     part_not_kept: "Ek hou nie die oorspronklike teks van Slack-boodskappe nie, en 'n deel van daardie een is weg, so ek kan dit nie weer probeer nie. Stuur asseblief die hele boodskap weer, met enige aanhegsels."
+    changed: "Hierdie gesprek het verander terwyl ek gereed gemaak het om weer te probeer, so ek het niks gedoen nie. Probeer asseblief weer."
   rollback:
     not_enabled: "Kontrolepunte is nie geaktiveer nie.\nAktiveer in config.yaml:\n```\ncheckpoints:\n  enabled: true\n```"
     none_found: "Geen kontrolepunte vir {cwd} gevind nie"

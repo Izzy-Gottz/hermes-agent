@@ -7,7 +7,9 @@ from contextlib import contextmanager
 from typing import Any, Iterator, Mapping, Optional
 
 from persistence import CompressionClosed, CompressionInProgress, ProfileScope, SessionRowMissing, TurnLeaseLost
+from persistence.core.errors import ActiveRowsChanged
 from persistence.core.identity import JsonValue, MessageId, SessionId
+from persistence.conversation.active_rows import ActiveRows
 from persistence.conversation.sessions import END_REASON_COMPRESSION
 
 from .._lease_fence import _lease_rows, verify_turn_lease
@@ -59,6 +61,16 @@ class MessageBase:
     def _row_in_session(self, scope: ProfileScope, session_id: SessionId, message_id: MessageId) -> Optional[_StoredRow]:
         transcript = self._transcript(scope, session_id)
         return None if transcript is None else transcript.find(int(message_id))
+
+    def _active_row_values(self, session_id: SessionId) -> list[tuple]:
+        transcript = self._transcript(self._backend.scope, session_id)
+        return [(row.id, copy.deepcopy(row.message), row.visibility, row.display_slot)
+                for row in transcript.active()] if transcript else []
+
+    def _check_active_rows(self, session_id: SessionId, expected: Optional[ActiveRows]) -> None:
+        if expected is not None and not expected.matches(
+                self._backend.scope, session_id, (), self._active_row_values(session_id)):
+            raise ActiveRowsChanged(session_id)
 
     def _refuse_compression_closed(self, scope: ProfileScope, session_id: SessionId) -> None:
         """A session ended by compression takes no new rows; the refusal names the live continuation resolved in the same step."""

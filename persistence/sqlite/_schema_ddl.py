@@ -401,6 +401,9 @@ CREATE TABLE IF NOT EXISTS async_delegations (
     -- Owner-side execution fence (unified runtime).
     owner_execution_id TEXT,
     delivery_claim TEXT,
+    -- Moe fork: which route the model actually got the result by ("plugin" = handed to a
+    -- plugin, model not yet shown; "fallback"/"plugin-turn"/"result-read" = it saw it).
+    delivered_via TEXT,
     delivery_claimed_at REAL,
     -- Mirrors the delegation tool's own CREATE TABLE (tools/async_delegation.py
     -- _initialize_schema). Keeping the canonical fresh-install shape identical
@@ -410,10 +413,7 @@ CREATE TABLE IF NOT EXISTS async_delegations (
     -- async_delegations shapes depending on whether the delegation tool had
     -- ever run, breaking rebuild/replay pipelines that reconstruct state.db
     -- from the canonical schema (#94691).
-    origin_session_id TEXT NOT NULL DEFAULT '',
-    -- Moe fork: which route the model actually got the result by ("plugin" = handed to a
-    -- plugin, model not yet shown; "fallback"/"plugin-turn"/"result-read" = it saw it).
-    delivered_via TEXT
+    origin_session_id TEXT NOT NULL DEFAULT ''
 );
 
 -- Durable subagent records (persistence.authority.subagents): what delegate_task(action='continue') rebuilds a

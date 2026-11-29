@@ -26,7 +26,7 @@ from persistence.authority.admissions import (
 from persistence.authority.vocabulary import ADMISSION_QUEUE_MAX, ADMITTED_REQUEST_CONFLICT, admission_fingerprint
 from persistence.conversation.messages import NewMessage, ReplaceMode, RewindPlan
 from persistence.core.canonical import canonical_json
-from persistence.core.errors import STORE_FAILURES, AuthorityRefusal, CapabilityUnsupported
+from persistence.core.errors import STORE_FAILURES, ActiveRowsChanged, AuthorityRefusal, CapabilityUnsupported
 from persistence.core.identity import MessageId, SessionId
 from session_rules.automation import folded_payload
 
@@ -162,15 +162,17 @@ class AdmitMixin:
                 plan = RewindPlan(target_row_id=MessageId(rewrite.target_row_id), expected_active_ids=tuple(MessageId(i) for i in rewrite.expected_active_ids),
                                   expected_target_content=rewrite.expected_target_content, scaffold={}, prefix=(), durable_prefix=(), live_view={},
                                   live_text=None, durable_user=(), user_ordinal=-1)
-                self._backend.messages._rewind_to(self._backend.scope, SessionId(rewrite.session_id), plan)
+                self._backend.messages._rewind_to(self._backend.scope, SessionId(rewrite.session_id), plan,
+                                                  rewrite.expected_rows)
             elif isinstance(rewrite, ActiveReplace):
                 messages = self._backend.messages
                 transcript = messages._transcript(self._backend.scope, SessionId(rewrite.session_id))
                 active = tuple(row.id for row in transcript.active()) if transcript is not None else ()
                 if active != tuple(rewrite.expected_active_ids):
                     raise RuntimeError("active transcript changed before the replacement could be persisted")
-                messages.replace_transcript(SessionId(rewrite.session_id), [_new_message(m) for m in rewrite.messages], ReplaceMode.PRESERVE_EXISTING_ARCHIVE, reject_active_turn_lease=True)
-        except (AuthorityRefusal, *STORE_FAILURES):
+                messages.replace_transcript(SessionId(rewrite.session_id), [_new_message(m) for m in rewrite.messages], ReplaceMode.PRESERVE_EXISTING_ARCHIVE, reject_active_turn_lease=True,
+                                            expected_rows=rewrite.expected_rows)
+        except (AuthorityRefusal, ActiveRowsChanged, *STORE_FAILURES):
             raise
         except Exception as exc:
             raise RetryRewriteRefused(rewrite.session_id, str(exc)) from exc

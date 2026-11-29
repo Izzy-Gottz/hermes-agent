@@ -375,6 +375,7 @@ gateway:
     failed_unchanged: "Retry failed; transcript was not changed."
     not_kept: "I don't keep the original text of Slack messages, so I can't try that one again. Please send it again, including any attachments."
     part_not_kept: "I don't keep the original text of Slack messages, and part of that one is gone, so I can't try it again. Please send the whole message again, including any attachments."
+    changed: "This chat changed while I was getting ready to retry, so I didn't do anything. Please try again."
   rollback:
     not_enabled: "Checkpoints are not enabled.\nEnable in config.yaml:\n```\ncheckpoints:\n  enabled: true\n```"
     none_found: "No checkpoints found for {cwd}"

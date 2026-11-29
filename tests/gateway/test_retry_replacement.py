@@ -405,6 +405,7 @@ async def test_gateway_retry_rejects_media_before_redispatch_or_token_reset():
     facade = SimpleNamespace(
         _store=backing_store,
         get_or_create_session=AsyncMock(return_value=session_entry),
+        active_rows=AsyncMock(return_value=None),
         load_transcript=AsyncMock(
             return_value=[
                 {
@@ -441,6 +442,7 @@ async def test_gateway_retry_preserves_composite_media_diagnostic_from_store():
     facade = SimpleNamespace(
         _store=backing_store,
         get_or_create_session=AsyncMock(return_value=session_entry),
+        active_rows=AsyncMock(return_value=None),
         load_transcript=AsyncMock(
             return_value=[
                 _composite_carrier(),
@@ -474,6 +476,7 @@ async def test_gateway_retry_stops_when_transcript_rewrite_fails():
     facade = SimpleNamespace(
         _store=backing_store,
         get_or_create_session=AsyncMock(return_value=session_entry),
+        active_rows=AsyncMock(return_value=None),
         load_transcript=AsyncMock(
             return_value=[
                 {"role": "user", "content": "retry me"},

@@ -4,6 +4,7 @@
 from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Optional
+from persistence.conversation.active_rows import ActiveRows
 from persistence.conversation.messages import CONTENT_REFUSED_DISPLAY_KIND, CONTENT_REFUSED_METADATA_KEY
 from persistence.sqlite._holder import StoreHolder
 from persistence.sqlite.conversation._store.messages import (
@@ -117,6 +118,7 @@ def _plan_refused_retention(holder: StoreHolder, session_id: str, boundary_row_i
 def rewind_user_turn(
     holder: StoreHolder, session_id: str, user_ordinal: int, *, warm_history: Optional[list[dict[str, Any]]] = None,
     require_retryable: bool = False, require_composite: bool = False, adopt_row_ids: bool = False,
+    expected_rows: Optional[ActiveRows] = None,
 ) -> RewindOutcome:
     """Rewind the active transcript to just before user turn ``user_ordinal`` (0 = oldest; negative counts
     back from the newest and clamps to the oldest, so ``-n`` is ``/undo n``). ``warm_history`` (CLI/TUI):
@@ -139,7 +141,8 @@ def rewind_user_turn(
     try:
         result = rewind_to_message(holder,
             session_id, plan.target_row_id, preserve_compaction_handoff=scaffold is not None,
-            expected_active_ids=plan.expected_active_ids, expected_target_content=plan.expected_target_content)
+            expected_active_ids=plan.expected_active_ids, expected_target_content=plan.expected_target_content,
+            expected_rows=expected_rows)
     except ValueError as exc:  # target vanished / changed role under us: same class of failure as out-of-range
         raise RewindTargetUnavailableError(str(exc)) from exc
     if scaffold is not None:

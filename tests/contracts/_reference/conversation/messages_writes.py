@@ -8,6 +8,7 @@ from dataclasses import replace
 from typing import Any, Callable, Mapping, Optional, Sequence
 
 from persistence import CooldownRestoreRefused, ProfileScope, RowVisibility
+from persistence.conversation.active_rows import ActiveRows
 from persistence.conversation.messages import (
     BatchAppendProgress,
     BatchAppendResult,
@@ -234,10 +235,12 @@ class MessageWritesMixin(MessageBase):
                                      lambda message: (message.display_metadata or {}).get("completion_admission") == admission_id)
 
     def replace_transcript(self, session_id: SessionId, messages: Sequence[NewMessage], mode: ReplaceMode, *,
-                           reject_active_turn_lease: bool = False) -> ReplaceResult:
+                           reject_active_turn_lease: bool = False,
+                           expected_rows: Optional[ActiveRows] = None) -> ReplaceResult:
         scope = self._backend.scope
         with self._write_transaction(scope):
             self._write_guards(scope, session_id, reject_live=("compaction", "turn") if reject_active_turn_lease else (), insert=bool(messages))
+            self._check_active_rows(session_id, expected_rows)
             transcript = self._created(scope, session_id)
             # Every mode ends with the store's absolute counter SET over the rows left active.
             transcript.recount()

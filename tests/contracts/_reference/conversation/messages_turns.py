@@ -6,6 +6,7 @@ from dataclasses import replace
 from typing import Any, Mapping, Optional, Sequence
 
 from persistence import ProfileScope, RewindRefused, RowVisibility
+from persistence.conversation.active_rows import ActiveRows
 from persistence.conversation.messages import (
     CONTENT_REFUSED_DISPLAY_KIND,
     CONTENT_REFUSED_METADATA_KEY,
@@ -95,20 +96,24 @@ class MessageTurnsMixin(MessageBase):
                           durable_prefix=tuple(durable_prefix), live_view=live_view, live_text=live_text, durable_user=tuple(durable_user),
                           user_ordinal=user_ordinal)
 
-    def _rewind_to(self, scope: ProfileScope, session_id: SessionId, plan: RewindPlan) -> tuple[int, Optional[_StoredRow]]:
+    def _rewind_to(self, scope: ProfileScope, session_id: SessionId, plan: RewindPlan,
+                   expected_rows: Optional[ActiveRows] = None) -> tuple[int, Optional[_StoredRow]]:
         """The pinned rewind write: guards, the active-id pin, the target checks, then every active row from the target on rewound, the scaffold inserted, the counters recounted. Returns the rows rewound and the scaffold row."""
         rewound, scaffold, _target = self._rewind_rows(scope, session_id, int(plan.target_row_id), plan.expected_active_ids,
-                                                       expected_content=plan.expected_target_content, preserve_handoff=plan.scaffold is not None)
+                                                       expected_content=plan.expected_target_content, preserve_handoff=plan.scaffold is not None,
+                                                       expected_rows=expected_rows)
         return rewound, scaffold
 
     def _rewind_rows(self, scope: ProfileScope, session_id: SessionId, target_row_id: int, expected_active_ids: tuple[MessageId, ...], *,
-                     expected_content: Any = None, preserve_handoff: bool = False) -> tuple[int, Optional[_StoredRow], _StoredRow]:
+                     expected_content: Any = None, preserve_handoff: bool = False,
+                     expected_rows: Optional[ActiveRows] = None) -> tuple[int, Optional[_StoredRow], _StoredRow]:
         """The rewind write of ``_rewind_to`` for a target row id; the target's content is pinned only when ``expected_content`` is given, and checked as a user-originated turn only then or with ``preserve_handoff``. Returns the rows rewound, the scaffold row and the target row."""
         stale = self._refuse_live_leases(scope, session_id, ("compaction", "turn"))
         self._refuse_compression_closed(scope, session_id)
         transcript = self._created(scope, session_id)
         if tuple(MessageId(row.id) for row in transcript.active()) != expected_active_ids:
             raise RewindRefused(session_id, "history_changed", "active transcript changed before the rewind could be persisted")
+        self._check_active_rows(session_id, expected_rows)
         target = transcript.find(target_row_id)
         if target is None:
             raise RewindTargetUnavailable(f"message {target_row_id} not found in session {session_id}")
@@ -156,11 +161,12 @@ class MessageTurnsMixin(MessageBase):
         return True
 
     def rewind_user_turn(self, session_id: SessionId, user_ordinal: int, *, warm_history: Optional[Sequence[Mapping[str, Any]]] = None,
-                         require_retryable: bool = False, require_composite: bool = False, adopt_row_ids: bool = False) -> UserTurnRewind:
+                         require_retryable: bool = False, require_composite: bool = False, adopt_row_ids: bool = False,
+                         expected_rows: Optional[ActiveRows] = None) -> UserTurnRewind:
         scope = self._backend.scope
         plan = self.plan_user_turn_rewind(session_id, user_ordinal, warm_history=warm_history,
                                           require_retryable=require_retryable, require_composite=require_composite)
-        rewound, scaffold = self._rewind_to(scope, session_id, plan)
+        rewound, scaffold = self._rewind_to(scope, session_id, plan, expected_rows)
         durable_prefix = [dict(m) for m in plan.durable_prefix]
         prefix = durable_prefix if warm_history is None else [dict(m) for m in plan.prefix]
         if plan.scaffold is not None:

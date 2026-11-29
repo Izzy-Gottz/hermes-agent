@@ -371,6 +371,7 @@ gateway:
     failed_unchanged: "Yeniden deneme başarısız oldu; transkript değiştirilmedi."
     not_kept: "Slack mesajlarının özgün metnini saklamıyorum, bu yüzden o mesajı yeniden deneyemiyorum. Lütfen varsa ekleriyle birlikte tekrar gönder."
     part_not_kept: "Slack mesajlarının özgün metnini saklamıyorum ve o mesajın bir bölümü artık yok, bu yüzden yeniden deneyemem. Lütfen varsa ekleriyle birlikte mesajın tamamını tekrar gönderin."
+    changed: "Yeniden denemeye hazırlanırken bu sohbet değişti, bu yüzden hiçbir şey yapmadım. Lütfen tekrar deneyin."
   rollback:
     not_enabled: "Kontrol noktaları etkin değil.\nconfig.yaml içinde etkinleştirin:\n```\ncheckpoints:\n  enabled: true\n```"
     none_found: "{cwd} için kontrol noktası bulunamadı"

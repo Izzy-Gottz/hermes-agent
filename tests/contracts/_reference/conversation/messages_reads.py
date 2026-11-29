@@ -7,6 +7,7 @@ from typing import Any, Iterator, Optional, Sequence
 
 from persistence import ProfileScope, RowVisibility
 from session_rules.media import ARCHIVE_POINTER_MARKERS
+from persistence.conversation.active_rows import ActiveRows
 from persistence.conversation.messages import (
     CONTENT_JSON_PREFIX,
     AnchoredView,
@@ -96,6 +97,9 @@ class MessageReadsMixin(MessageBase):
         scope = self._backend.scope
         transcript = self._transcript(scope, session_id)
         return tuple(MessageId(row.id) for row in transcript.active()) if transcript else ()
+
+    def read_active_rows(self, session_id: SessionId) -> ActiveRows:
+        return ActiveRows(self._backend.scope, session_id, (), self._active_row_values(session_id))
 
     def active_watermark(self, session_id: SessionId) -> Watermark:
         ids = self.active_message_ids(session_id)

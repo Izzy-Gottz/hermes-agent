@@ -26,7 +26,7 @@ from gateway.session_producer_lifecycle import drop_producer_turn, mark_producer
 from hermes_cli.observability.shared_metrics_busy import busy_row_settled
 from persistence.authority.admissions import GateRefusal
 from persistence.authority.vocabulary import STEERING
-from persistence.core.errors import STORE_FAILURES, AuthorityRefusal, CorruptStoreError, StoreReplaced
+from persistence.core.errors import STORE_FAILURES, ActiveRowsChanged, AuthorityRefusal, CorruptStoreError, StoreReplaced
 
 # Capped backoff for a claim refused by transient storage (writer lock, full disk).
 _CLAIM_RETRY_MIN_S, _CLAIM_RETRY_MAX_S = 0.25, 5.0
@@ -649,6 +649,12 @@ class SessionAuthority:
         session_id = self._current_owner(session_id)
         store = authority_persistence(self)
         try:
+            if rewrite is not None:
+                # (fork) The chat moved after /retry read it: this input would join another session. An
+                # admission names its lineage's root; the rewrite names the transcript, its tip.
+                read = rewrite.rewrite.session_id
+                if self.logical_owner(read) != session_id or (store.lineage.tip(read) or read) != read:
+                    raise ActiveRowsChanged(read)
             payload = reconcile_native_retry(store, principal_id=principal_id, session_id=session_id,
                                              request_id=request_id, payload=payload, raw=raw)
             # A /retry re-send's rewrite runs inside the admission's own write; an exact replay runs no rewrite.
@@ -663,6 +669,9 @@ class SessionAuthority:
             drop_capture_lease()
             release_unheld_media(store, fresh, retain_history=False)
             raise
+        finally:
+            if rewrite is not None:
+                rewrite.release()
 
     def _current_owner(self, session_id):
         """``session_id`` unless the exhaustion auto-reset rotated it away after this admission
