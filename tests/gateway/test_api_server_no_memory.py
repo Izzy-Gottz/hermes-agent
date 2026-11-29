@@ -88,6 +88,9 @@ def test_turn_signals_carry_it_for_an_admitted_turn():
     from gateway.session_context import get_turn_no_memory
     assert _valid_turn_signals({"origin": "person", "no_memory": True})
     assert not _valid_turn_signals({"origin": "person", "no_memory": "yes"})
+    assert _valid_turn_signals({"no_memory": True})  # declared without an origin
+    for smuggled in ({"person_words": "x"}, {"voice": True}, {"origin": ""}, {"origin": "other"}):
+        assert not _valid_turn_signals({"no_memory": True, **smuggled}), smuggled
     tokens = bind_api_turn_signals({"turn_signals": {"origin": "person", "no_memory": True}})
     try:
         assert get_turn_no_memory() is True

@@ -430,7 +430,7 @@ async def test_a_declared_turn_keeps_its_origin_words_and_voice_under_the_author
         return 'ok'
     owner.runner._handle_message = handle
     cases = [('person', 'call mum', True, False), ('background', 'not theirs', True, True), ('', None, False, False),
-             ('person', None, False, True), ('person', None, False, False)]
+             ('person', None, False, True), ('', 'not declared', True, True), ('person', None, False, False)]
     for i, (origin, words, voice, no_memory) in enumerate(cases):
         tokens = (_api_request_turn_origin.set(origin), _api_request_person_words.set(words),
                   _api_request_voice_turn.set(voice), _api_request_no_memory.set(no_memory))
@@ -445,5 +445,6 @@ async def test_a_declared_turn_keeps_its_origin_words_and_voice_under_the_author
         await execute_admission(owner, ref, claim(owner, ref, row))
     assert seen == [('person', 'call mum', True, True, False), ('background', None, False, False, True),
                     ('', None, False, False, False), ('person', None, False, False, True),
+                    ('', None, False, False, True),  # no-memory alone is honoured, and brings nothing else
                     ('person', None, False, False, False)]
     assert (get_turn_origin(), get_turn_person_words(), get_turn_no_memory()) == ('', None, False)

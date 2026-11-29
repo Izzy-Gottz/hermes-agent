@@ -82,7 +82,9 @@ def _valid_turn_signals(value):
         return False
     if 'no_memory' in value and value['no_memory'] is not True:
         return False
-    if value.get('origin') not in ('person', 'background'):
+    if 'origin' not in value:
+        return value == {'no_memory': True}  # "don't remember this" needs no origin; words and voice do
+    if value['origin'] not in ('person', 'background'):
         return False
     if 'person_words' in value and (value['origin'] != 'person' or not isinstance(value['person_words'], str)):
         return False
@@ -95,13 +97,14 @@ def _request_turn_signals():
     declared nothing. The legacy executor binds these inside ``_run_agent``; an admission has to
     carry them, or a turn the authority runs is nobody's: the Chrome-extension lane treats it as
     not live, recipient grounding finds no person words, the claimstore learns nothing from it and
-    a spoken turn opens at the chat's full effort. Words and voice only ride a person's turn."""
+    a spoken turn opens at the chat's full effort. Words and voice only ride a person's turn;
+    X-Hermes-No-Memory stands on its own, so a client that declares no origin is still not remembered."""
     from gateway.platforms.api_server import (
         _api_request_no_memory, _api_request_person_words, _api_request_turn_origin, _api_request_voice_turn)
     origin = _api_request_turn_origin.get()
     no_memory = _api_request_no_memory.get() is True
     if origin not in ('person', 'background'):
-        return None
+        return {'no_memory': True} if no_memory else None
     signals = {'origin': origin}
     if no_memory:
         signals['no_memory'] = True
