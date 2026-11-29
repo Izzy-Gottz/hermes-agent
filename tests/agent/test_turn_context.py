@@ -799,3 +799,28 @@ def test_prologue_names_a_subagent_run_through_the_writer_handle():
     agent.persistence.sessions.set_auto_title.assert_called_once_with(
         "sess-1", "Subagent: Audit the billing module", source=TitleSource.DERIVED)
     assert not agent._session_db.set_auto_title.called
+
+
+_MARK = "MARKER-7f3a my bank PIN is 4321"
+
+
+@pytest.mark.parametrize("message,length", [
+    (_MARK, len(_MARK)),
+    ([{"type": "text", "text": _MARK}, {"type": "image_url", "image_url": {"url": "data:image/png;base64,AA"}}],
+     len("[1 image] " + _MARK)),
+    ({"text": _MARK}, len(str({"text": _MARK}))),
+    (None, 0),
+], ids=["text", "parts-with-an-image", "another-object", "none"])
+@pytest.mark.parametrize("platform", ["slack", "subagent"], ids=["a-person", "a-helpers-goal"])
+def test_the_turn_line_logs_the_messages_length_and_never_its_text(caplog, platform, message, length):
+    """(fork) INFO+ lines reach shared logs; gateway/run_turn.py already logs only ``msg_len``."""
+    from agent.codex_responses_adapter import _summarize_user_message_for_log
+
+    agent = _FakeAgent()
+    agent.platform, agent._turn_origin = platform, "review"
+    with caplog.at_level("DEBUG"):
+        _build(agent, user_message=message, summarize_user_message_for_log=_summarize_user_message_for_log)
+    shared = [r.getMessage() for r in caplog.records if r.levelno >= 20]
+    line = next(m for m in shared if m.startswith("conversation turn: "))
+    assert line.endswith(f"history=0 msg_len={length} origin=review") and f"platform={platform}" in line
+    assert not any("MARKER-7f3a" in m or "4321" in m for m in shared), shared
