@@ -10,6 +10,7 @@ import pytest
 from persistence.authority.coordination import (
     OBLIGATION_FLOOD_MARKER,
     OBLIGATION_RECONNECTED_MARKER,
+    OBLIGATION_WITHHELD_SLACK_TEXT,
     ClaimedObligation,
     FailedObligationRow,
     OwnerStamp,
@@ -161,3 +162,26 @@ def test_runtime_sweep_claims_due_unchanged_rows_of_this_owner(backend, scope_a,
         OBLIGATION_RECONNECTED_MARKER, True, "send_path_degraded", 1)
     assert claimed["o-flood"].marker == OBLIGATION_FLOOD_MARKER
     assert {row.last_error for row in coord.list_owned_failed_obligations(owner=ME)} == {"boom"}
+
+
+def test_the_slack_cleanups_own_text_is_never_claimed_adopted_or_retried(backend, scope_a, clock):
+    # CONTRACT: (fork) a slack row that is only the cleanup's marker is left out of both sweeps and the retry schedule, unchanged, until the limits abandon it; other platforms are not.
+    coord = backend.open(scope_a).coordination
+    for oid, platform, error in (("o-plain", "slack", None), ("o-flood", "slack", "flood_control:30"), ("o-other", "telegram", None)):
+        record(coord, oid, platform=platform, content=OBLIGATION_WITHHELD_SLACK_TEXT + "\n")
+        if error:
+            coord.mark_obligation_failed(obligation_id=oid, error=error)
+    claimed = coord.sweep_recoverable_obligations(owner=ME, dead_owners=DEAD)
+    assert [c.obligation_id for c in claimed] == ["o-other"]
+    assert RecordedOwner(11, 111) in coord.list_obligation_owners()
+    record(coord, "o-live", owner=ME, platform="slack", content=OBLIGATION_WITHHELD_SLACK_TEXT)
+    coord.mark_obligation_failed(obligation_id="o-live", error="send_path_degraded")
+    assert coord.list_owned_failed_obligations(owner=ME) == ()
+    due = [RetryDue(obligation_id=c.obligation_id, updated_at=c.updated_at, last_error=c.last_error, attempts=c.attempts, not_before=NOW)
+           for c in coord.list_runtime_retry_candidates("slack", owner=ME)]
+    assert [d.obligation_id for d in due] == ["o-live"]
+    assert coord.sweep_failed_obligations_for_runtime("slack", owner=ME, due=due) == ()
+    clock[0] += 24 * 60 * 60 + 1
+    assert coord.sweep_failed_obligations_for_runtime("slack", owner=ME, due=due) == ()
+    assert coord.sweep_recoverable_obligations(owner=ME, dead_owners=DEAD, deliverable_platforms=frozenset()) == ()
+    assert RecordedOwner(11, 111) not in coord.list_obligation_owners()

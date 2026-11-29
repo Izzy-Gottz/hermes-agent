@@ -48,6 +48,7 @@ __all__ = [
     "OBLIGATION_RECONNECTED_MARKER",
     "OBLIGATION_RETENTION_SECONDS",
     "OBLIGATION_STALE_AFTER_SECONDS",
+    "OBLIGATION_WITHHELD_SLACK_TEXT",
     "TURN_LEASE_SWEEP_GRACE_SECONDS",
     "ClaimedObligation",
     "CoordinationRepository",
@@ -121,6 +122,17 @@ OBLIGATION_STALE_AFTER_SECONDS = 24 * 60 * 60
 OBLIGATION_RETENTION_SECONDS = 7 * 24 * 60 * 60
 #: Rows the obligation prune keeps.
 OBLIGATION_MAX_ROWS = 500
+# (fork) What Memoe's Slack cleanup writes over the words it removes (``MARKER`` in Memoe's
+# moe-no-verbatim handler). An owed reply that is exactly this is not a reply: it is never claimed or sent.
+OBLIGATION_WITHHELD_SLACK_TEXT = "[slack: no verbatim copy kept — Moe keeps what it learned, not what was said]"
+
+
+def is_withheld_obligation(platform: Any, content: Any) -> bool:
+    """Whether a stored owed reply is only the Slack cleanup's marker. The stored text alone decides,
+    before any recovered-reply prefix; a reply that quotes the marker is a reply."""
+    return platform == "slack" and isinstance(content, str) and content.strip() == OBLIGATION_WITHHELD_SLACK_TEXT
+
+
 #: The marker a claimed reconnect replay carries.
 OBLIGATION_RECONNECTED_MARKER = ("♻️ Recovered reply — the messaging platform reconnected after the original "
                                  "delivery failed, so this may be a duplicate:\n\n")

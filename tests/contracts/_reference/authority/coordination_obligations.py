@@ -24,6 +24,7 @@ from persistence.authority.coordination import (
     RetryDue,
     flood_not_before,
     is_flood_error,
+    is_withheld_obligation,
 )
 
 __all__ = ["ObligationLedger"]
@@ -121,6 +122,8 @@ class ObligationLedger:
             if _exhausted(row, now):
                 row.update(state="abandoned", updated_at=now)
                 continue
+            if is_withheld_obligation(row["platform"], row["content"]):
+                continue
             if ((deliverable_platforms is not None and row["platform"] not in deliverable_platforms)
                     or (deliverable_targets is not None and (row["platform"], row["adapter_profile"]) not in deliverable_targets)):
                 continue
@@ -159,6 +162,8 @@ class ObligationLedger:
             if _exhausted(row, now):
                 row.update(state="abandoned", updated_at=now)
                 continue
+            if is_withheld_obligation(row["platform"], row["content"]):
+                continue
             if now < item.not_before:
                 continue
             last_error = row["last_error"]
@@ -173,7 +178,8 @@ class ObligationLedger:
             return ()
         return tuple(FailedObligationRow(platform=row["platform"], adapter_profile=row["adapter_profile"], updated_at=row["updated_at"],
                                          last_error=row["last_error"], attempts=row["attempts"], created_at=row["created_at"])
-                     for row in self._obligations().values() if row["state"] == "failed" and _stamped(row, owner))
+                     for row in self._obligations().values() if row["state"] == "failed" and _stamped(row, owner)
+                     and not is_withheld_obligation(row["platform"], row["content"]))
 
     def list_obligation_owners(self) -> frozenset[RecordedOwner]:
         return frozenset(RecordedOwner(row["owner_pid"], row["owner_started_at"]) for row in self._obligations().values()

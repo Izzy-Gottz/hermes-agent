@@ -7,6 +7,7 @@ previous owner stamp."""
 
 from __future__ import annotations
 
+import logging
 import sqlite3
 import time
 from collections.abc import Sequence
@@ -15,7 +16,7 @@ from typing import Any, Callable, Optional, TypeVar
 from persistence.authority.coordination import (
     OBLIGATION_FLOOD_MARKER, OBLIGATION_MAX_ATTEMPTS, OBLIGATION_MAX_ROWS, OBLIGATION_RECONNECTED_MARKER,
     OBLIGATION_RETENTION_SECONDS, OBLIGATION_STALE_AFTER_SECONDS, ClaimedObligation, FailedObligationRow, OwnerStamp,
-    RecordedOwner, RetryCandidate, RetryDue, flood_not_before, is_flood_error,
+    RecordedOwner, RetryCandidate, RetryDue, flood_not_before, is_flood_error, is_withheld_obligation,
 )
 from sqlite_support import add_column_if_missing
 
@@ -24,6 +25,18 @@ from .._backend import translated
 __all__ = ["LEDGER_PATIENCE_S", "DeliveryObligationVerbs"]
 
 T = TypeVar("T")
+
+logger = logging.getLogger(__name__)
+_withheld_logged: set[str] = set()
+
+
+# One line per row and process: the sweeps meet the row again on every pass until its limits abandon it.
+def _log_withheld(obligation_ids: Sequence[str]) -> None:
+    for oid in obligation_ids:
+        if oid not in _withheld_logged:
+            _withheld_logged.add(oid)
+            logger.warning("obligation %s withheld: its text was removed by the Slack cleanup", oid)
+
 
 # The lock wait, in seconds, of every write and read on the obligations table.
 LEDGER_PATIENCE_S = 10.0
@@ -195,8 +208,10 @@ class DeliveryObligationVerbs:
         flood row inside its wait is adopted without spending an attempt; rows of a platform or target the caller
         cannot send on are left alone."""
         now, (pid, started) = now if now is not None else time.time(), (owner.pid, owner.started_at)
+        withheld: list[str] = []
         def _do(conn):
             claimed: list[ClaimedObligation] = []
+            withheld.clear()
             rows = conn.execute(
                 """SELECT obligation_id, session_key, platform, chat_id, thread_id,
                           content, state, attempts, created_at,
@@ -212,6 +227,9 @@ class DeliveryObligationVerbs:
                     conn.execute(
                         """UPDATE delivery_obligations
                            SET state='abandoned', updated_at=? WHERE obligation_id=?""", (now, oid))
+                    continue
+                if is_withheld_obligation(platform, content):
+                    withheld.append(oid)  # neither claimed nor adopted: unchanged until the limits abandon it
                     continue
                 if ((deliverable_platforms is not None and platform not in deliverable_platforms)
                         or (deliverable_targets is not None
@@ -248,7 +266,9 @@ class DeliveryObligationVerbs:
                                                 needs_marker=state != "pending" or attempts > 0, flood=flood_row))
             return tuple(claimed)
         with translated():
-            return self._obligation_write(_do)
+            swept = self._obligation_write(_do)
+        _log_withheld(withheld)
+        return swept
 
     # The caller computes each row's deadline and passes it in ``due``; a row is claimed only while it is as the
     # candidate read saw it.
@@ -262,8 +282,10 @@ class DeliveryObligationVerbs:
         if started is None:  # PID alone cannot tell this process from a stale row left after PID reuse
             return ()
         expected_profile = _expected_profile(profile)
+        withheld: list[str] = []
         def _do(conn):
             claimed: list[ClaimedObligation] = []
+            withheld.clear()
             rows = conn.execute(
                 """SELECT obligation_id, session_key, platform, chat_id, thread_id,
                           content, attempts, created_at, owner_pid,
@@ -290,6 +312,9 @@ class DeliveryObligationVerbs:
                            WHERE obligation_id=? AND state='failed'
                              AND owner_pid IS ? AND owner_started_at IS ?""", owner_guard)
                     continue
+                if is_withheld_obligation(row_platform, content):
+                    withheld.append(oid)
+                    continue
                 if now < item.not_before:
                     continue  # the platform's wait or the backoff has not passed
                 # The claim clears the stale error: this is a fresh attempt.
@@ -304,23 +329,27 @@ class DeliveryObligationVerbs:
                                                 flood=is_flood_error(last_error), last_error=last_error))
             return tuple(claimed)
         with translated():
-            return self._obligation_write(_do)
+            swept = self._obligation_write(_do)
+        _log_withheld(withheld)
+        return swept
 
-    # The read behind the retry schedule; the caller aggregates it per adapter.
+    # The read behind the retry schedule; the caller aggregates it per adapter. A withheld row is never
+    # claimed, so a timer armed for it would fire every few seconds until its limits abandon it.
     def list_owned_failed_obligations(self, *, owner: OwnerStamp) -> tuple[FailedObligationRow, ...]:
         pid, started = owner.pid, owner.started_at
         if started is None:
             return ()
         def _read(conn):
             return conn.execute(
-                """SELECT platform, adapter_profile, updated_at, last_error, attempts, created_at
+                """SELECT platform, adapter_profile, updated_at, last_error, attempts, created_at, content
                    FROM delivery_obligations
                    WHERE state='failed' AND owner_pid IS ? AND owner_started_at IS ?""", (pid, started)).fetchall()
         with translated():
             rows = self._obligation_read(_read)
         return tuple(FailedObligationRow(platform=platform, adapter_profile=adapter_profile, updated_at=updated_at,
                                          last_error=last_error, attempts=attempts, created_at=created_at)
-                     for platform, adapter_profile, updated_at, last_error, attempts, created_at in rows)
+                     for platform, adapter_profile, updated_at, last_error, attempts, created_at, content in rows
+                     if not is_withheld_obligation(platform, content))
 
     # The owner stamps of rows still awaiting delivery: pending, attempting or failed.
     def list_obligation_owners(self) -> frozenset[RecordedOwner]:
