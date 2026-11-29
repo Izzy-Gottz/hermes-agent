@@ -572,10 +572,12 @@ def _init_prompt_cache_config(agent):
     # survives /model switches and fallback re-derivation. An unreadable config falls back to "auto".
     from agent.agent_runtime_helpers import cache_ttl_means_disabled
     from agent.prompt_caching import AUTO_CACHE_TTL, auto_start_cache_ttl
-    ttl = AUTO_CACHE_TTL
+    ttl, warming = AUTO_CACHE_TTL, True
     try:
         from hermes_cli.config import load_config_readonly as _load_pc_cfg
-        ttl = (_load_pc_cfg().get("prompt_caching", {}) or {}).get("cache_ttl", AUTO_CACHE_TTL)
+        section = _load_pc_cfg().get("prompt_caching", {}) or {}
+        ttl = section.get("cache_ttl", AUTO_CACHE_TTL)
+        warming = is_truthy_value(section.get("warming"), default=True)
     except Exception as exc:  # health: allow BLE001 -- init must survive any config failure; the class is logged
         # Config values and traceback frames may contain credentials.
         logger.warning(
@@ -585,6 +587,9 @@ def _init_prompt_cache_config(agent):
             "configuration imports work again.",
             type(exc).__name__,
         )
+    # (fork) Its own flag, not _skip_prompt_cache_warming: that one also makes the agent machine-paced,
+    # which would keep an ``auto`` chat on the 5m tier. Read by the warmer and the cache-edge summary.
+    agent._prompt_cache_warming_off = not warming
     agent._cache_ttl = "5m"
     # Auto takes the send-time route clamp (Bedrock legacy 5m) even when a fork copies a 1h tier.
     agent._cache_ttl_auto = ttl == AUTO_CACHE_TTL

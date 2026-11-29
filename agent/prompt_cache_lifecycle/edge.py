@@ -110,6 +110,8 @@ def _session_gate(agent: Any) -> Optional[str]:
     """Why *agent*'s chat is never compacted at the cache edge, or None (cheap checks only)."""
     if agent is None or not getattr(agent, "compression_enabled", False):
         return "disabled"
+    if getattr(agent, "_prompt_cache_warming_off", False) is True:
+        return "warming_off"
     if getattr(agent, "api_mode", None) == "codex_app_server":
         return "codex_app_server"
     if not human_paced(agent):
