@@ -1125,6 +1125,7 @@ def _finalize(delegation_id: str, result: Any, status: str) -> None:
         record["progress_fn"] = None  # stop stale-monitor sampling
         snapshot = dict(record)
     final = result(snapshot) if callable(result) else result
+    status = _stopped_status(snapshot, final, status)
     _push_completion_event(snapshot, _keep_finished_children(snapshot, final, status), status)
     with _records_lock:
         if delegation_id in _records:
@@ -1178,6 +1179,7 @@ def _push_completion_event(record: dict[str, Any], result: dict[str, Any], statu
         "context": record.get("context"), "toolsets": record.get("toolsets"), "role": record.get("role"),
         "model": record.get("model") if is_batch else (result.get("model") or record.get("model")),
         "status": status, **payload, "dispatched_at": dispatched_at, "completed_at": completed_at,
+        **({"stopped_on_request": True} if record.get("_stop_requested") and status == "interrupted" else {}),
         **({} if is_batch else {"exit_reason": result.get("exit_reason")}),
         **{k: record[k] for k in _ROUTING_KEYS if record.get(k)},
         **{k: result[k] for k in _STALL_META_KEYS if k in result}}
@@ -1429,6 +1431,39 @@ def interrupt_all(reason: str = "shutdown") -> int:
     with _records_lock:
         targets = [r for r in _records.values() if r.get("status") in _ACTIVE_STATES]
     return _interrupt_records(targets, "interrupt_all", reason, "Interrupted %d async delegation(s) (%s)")
+
+
+def interrupt_delegation(delegation_id: str, reason: str = "stop_requested") -> str:
+    """Ask ONE running delegation to stop; its siblings and its conversation are untouched.
+
+    Returns ``"stopping"`` when the stop was signalled, ``"failed"`` when it could not be, or ``"not_running"``
+    when no such delegation is live in this process. A signal is cooperative, so ``"stopping"`` is never "stopped":
+    the unit has stopped when its ledger row reads ``interrupted`` (``_stopped_status``). Any other end state means
+    it ended some other way, and a row that stays ``running`` has not stopped."""
+    with _records_lock:
+        record = _records.get(delegation_id)
+        fn = record.get("interrupt_fn") if record and record.get("status") in _ACTIVE_STATES else None
+        if fn is None:
+            return "not_running" if record is None or record.get("status") not in _ACTIVE_STATES else "failed"
+        already = record.get("_stop_requested", False)
+        # Before the signal: a child quick enough to return first is still a stopped one.
+        record["_stop_requested"] = True
+    if not _call_interrupt(fn, "interrupt_delegation: %s interrupt failed: %s", delegation_id):
+        with _records_lock:
+            record["_stop_requested"] = already
+        return "failed"
+    logger.info("Interrupted async delegation %s (%s)", delegation_id, reason)
+    return "stopping"
+
+
+def _stopped_status(record: dict[str, Any], result: Any, status: str) -> str:
+    """``interrupted`` for a unit someone asked to stop AND whose runner came back cut short. A child that beat the
+    stop keeps its own result, and one whose worker was abandoned (``timeout``) may still be running, so neither
+    is called stopped."""
+    if not record.get("_stop_requested") or status == "stalled" or not isinstance(result, dict):
+        return status
+    ended = [r.get("status") for r in result.get("results") or []] or [result.get("status")]
+    return "interrupted" if "interrupted" in ended and "timeout" not in ended else status
 
 
 def interrupt_for_session(
