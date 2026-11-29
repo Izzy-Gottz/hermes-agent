@@ -22,10 +22,17 @@ if _DEBUG_INTERRUPT:
 # Interrupted thread idents + optional user-safe cause (never the user's message text).
 _interrupted_threads: set[int] = set()
 _interrupt_reasons: dict[int, str] = {}
+# Threads stopped by an explicit Stop. Only the end of the tool call clears it: an approval that
+# arrives after Stop must not let the call start (``clear_current_thread_interrupt``).
+_latched_threads: set[int] = set()
 # Threads asked to YIELD: hand a long-running foreground command to the background
 # instead of killing it, so a mid-turn user message is not parked behind it.
 _yield_threads: set[int] = set()
 _lock = threading.Lock()
+
+#: What a call answers when Stop reached it before it did anything.
+NOT_STARTED_STOPPED = "Stopped before it started. Nothing ran. Do not run it again unless the person asks."
+
 # Tool-worker tid a deadline worker acts for. ``run_bounded_sync`` runs its worker under
 # ``contextvars.copy_context()``, so a guard chain moved onto that worker still honours
 # ``/stop`` aimed at the tool thread that spawned it (``is_interrupted`` checks both).
@@ -34,9 +41,11 @@ acting_for_tid: contextvars.ContextVar[int | None] = contextvars.ContextVar(
 )
 
 
-def set_interrupt(active: bool, thread_id: int | None = None, *, reason: str | None = None) -> None:
+def set_interrupt(active: bool, thread_id: int | None = None, *, reason: str | None = None,
+                  latch: bool = False) -> None:
     """Set or clear the interrupt for *thread_id* (default: current thread); ``reason`` is
-    an optional user-safe cause. Clearing also drops a pending yield request."""
+    an optional user-safe cause. ``latch`` marks an explicit Stop, which an approval cannot
+    clear. Clearing drops the latch and a pending yield request."""
     tid = thread_id if thread_id is not None else threading.current_thread().ident
     with _lock:
         (_interrupted_threads.add if active else _interrupted_threads.discard)(tid)
@@ -44,7 +53,10 @@ def set_interrupt(active: bool, thread_id: int | None = None, *, reason: str | N
             _interrupt_reasons[tid] = reason
         else:
             _interrupt_reasons.pop(tid, None)
+        if active and latch:
+            _latched_threads.add(tid)
         if not active:
+            _latched_threads.discard(tid)
             _yield_threads.discard(tid)
         _snapshot = set(_interrupted_threads) if _DEBUG_INTERRUPT else None
     if _DEBUG_INTERRUPT:
@@ -69,6 +81,13 @@ def is_thread_interrupted(thread_id: int | None) -> bool:
         return False
     with _lock:
         return thread_id in _interrupted_threads
+
+
+def is_stopped() -> bool:
+    """An explicit Stop (``latch``) reached this call. Unlike ``is_interrupted`` this is not set by
+    a new message, which must not block a call the person has just approved."""
+    with _lock:
+        return bool({threading.current_thread().ident, acting_for_tid.get()} & _latched_threads)
 
 
 def request_yield(thread_id: int) -> None:
@@ -117,5 +136,8 @@ def clear_current_thread_interrupt() -> None:
     slate right before it spawns its child, so a stale bit that landed during the blocking
     approval-wait cannot SIGINT the just-approved run. A *genuine* interrupt arriving after
     this call re-sets the bit and is still observed by the executor's poll loop. Call
-    directly on the executing thread."""
+    directly on the executing thread. An explicit Stop (``latch``) is not stale: it stays."""
+    with _lock:
+        if threading.current_thread().ident in _latched_threads:
+            return
     set_interrupt(False)

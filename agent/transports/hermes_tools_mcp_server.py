@@ -724,7 +724,10 @@ def _build_server(profile: Optional[str] = None) -> Any:
                     # AF_UNIX connect per call, and measured on 2.1.252 the
                     # CLI keeps streaming during a tool call anyway.
                     from tools.approval_human_wait import bound_tool_use
-                    with bridge_hold(), bound_tool_use(tool_use_id):
+                    with bridge_hold() as hold, bound_tool_use(tool_use_id):
+                        if hold.stopped:
+                            from tools.interrupt import NOT_STARTED_STOPPED
+                            return json.dumps({"error": NOT_STARTED_STOPPED, "tool": tool_name})
                         return to_mcp_content(handle_function_call(tool_name, args or {}))
                 except BridgeError as exc:
                     # Not an exception the model should read as a crash: the

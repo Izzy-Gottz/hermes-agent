@@ -693,6 +693,117 @@ class TestRetirement:
         finally:
             session.close()
 
+    def test_a_stopped_turn_ends_only_after_its_tools_have(self, fake_claude):
+        """The next message starts when this returns, so a tool still running here is a tool
+        running beside the next turn."""
+        from agent.transports.hermes_tool_bridge import BRIDGE_SOCKET_ENV, BRIDGE_TOKEN_ENV, bridge_hold
+        from tools.interrupt import is_stopped
+
+        session = _session(fake_claude, expose_hermes_tools=True, tool_bridge_dispatch=lambda t, a: t)
+        ended: dict = {}
+        try:
+            session.ensure_started()
+            bridge = session._tool_bridge
+            env = {BRIDGE_SOCKET_ENV: bridge.socket_path, BRIDGE_TOKEN_ENV: bridge.token}
+
+            def tool():
+                with bridge_hold(env):
+                    while not is_stopped():
+                        time.sleep(0.02)
+                    time.sleep(0.5)  # winding down
+                    ended["at"] = time.monotonic()
+
+            box: queue.Queue = queue.Queue()
+            threading.Thread(target=lambda: box.put((session.run_turn("HANG", turn_timeout=30), time.monotonic())),
+                             daemon=True).start()
+            worker = threading.Thread(target=tool, daemon=True)
+            time.sleep(0.3)
+            worker.start()
+            while not bridge.active:
+                time.sleep(0.02)
+            session.request_interrupt()
+            result, returned = box.get(timeout=10)
+            assert result.interrupted and not result.should_retire
+            assert ended["at"] <= returned
+            assert session.run_turn("next").final_text == "echo: next"
+            with bridge_hold(env) as hold:
+                assert not hold.stopped
+        finally:
+            session.close()
+
+    def test_a_tool_that_will_not_end_retires_the_session(self, fake_claude, monkeypatch):
+        monkeypatch.setattr(session_mod, "_STOP_TOOLS_SECONDS", 0.3)
+        session = _session(fake_claude)
+        session._tool_bridge = SimpleNamespace(
+            active=True, last_active=0.0, resume_calls=lambda: None, stop_calls=lambda: None,
+            wait_idle=lambda seconds: False)
+        try:
+            session.ensure_started()
+            threading.Timer(0.3, session.request_interrupt).start()
+            result = session.run_turn("HANG", turn_timeout=30)
+            assert result.interrupted and result.should_retire
+        finally:
+            session._tool_bridge = None
+            session.close()
+
+    @pytest.mark.parametrize("when", ["before_the_message", "after_the_message"])
+    def test_a_stop_while_the_turn_is_starting_is_not_erased(self, fake_claude, monkeypatch, when):
+        session = _session(fake_claude)
+        try:
+            session.ensure_started()
+            real = session._user_message if when == "before_the_message" else session._write
+
+            def stop_then(payload):
+                if when == "before_the_message":
+                    session.request_interrupt()
+                    return real(payload)
+                ok = real(payload)
+                if payload.get("type") == "user":
+                    session._interrupt_event.set()
+                return ok
+
+            monkeypatch.setattr(
+                session, "_user_message" if when == "before_the_message" else "_write", stop_then)
+            result = session.run_turn("HANG", turn_timeout=30, idle_timeout=30)
+            assert result.interrupted is True and session.is_alive()
+        finally:
+            session.close()
+
+    def test_a_stop_during_the_warm_up_stops_the_turn_behind_it(self, fake_claude, tmp_path):
+        session = _session(fake_claude)
+        try:
+            session.ensure_started()
+            session._interrupt_event.set()
+            assert session._run_turn_locked("ready", silent=True, turn_timeout=5).interrupted
+            assert session.run_turn("must not run").interrupted
+            assert session.run_turn("next").final_text == "echo: next"
+        finally:
+            session.close()
+
+    def test_a_cli_that_keeps_talking_after_stop_is_still_ended(self, fake_claude, monkeypatch):
+        monkeypatch.setattr(session_mod, "_INTERRUPT_GRACE_SECONDS", 0.6)
+        session = _session(fake_claude)
+        done = threading.Event()
+        try:
+            session.ensure_started()
+            real = session._write  # this CLI ignores the interrupt
+            monkeypatch.setattr(
+                session, "_write", lambda m: True if m.get("type") == "control_request" else real(m))
+
+            def chatter():
+                while not done.wait(0.05):
+                    session._lines.put({"type": "system", "subtype": "noise"})
+
+            threading.Thread(target=chatter, daemon=True).start()
+            threading.Timer(0.2, session.request_interrupt).start()
+            started = time.monotonic()
+            result = session.run_turn("HANG", turn_timeout=12, idle_timeout=10)
+            assert result.interrupted and result.should_retire
+            assert time.monotonic() - started < 4
+        finally:
+            done.set()
+            session.close()
+
     def test_idle_timeout_retires(self, fake_claude):
         session = _session(fake_claude)
         try:
@@ -1195,7 +1306,7 @@ class TestToolBridgeWiring:
         monkeypatch.setattr(session_mod, "_BRIDGE_TURN_GRACE_SECONDS", 1.5)
         session = _session(fake_claude, expose_hermes_tools=False)
         session._tool_bridge = SimpleNamespace(
-            active=True, in_flight=1, last_active=time.monotonic()
+            active=True, in_flight=1, last_active=time.monotonic(), resume_calls=lambda: None,
         )
         try:
             session.ensure_started()
@@ -1227,6 +1338,9 @@ class TestToolBridgeWiring:
 
             active = False
             in_flight = 0
+
+            def resume_calls(self):
+                pass
 
             def __init__(self):
                 self.reads = 0
@@ -1309,7 +1423,7 @@ class TestToolBridgeWiring:
         monkeypatch.setattr(session_mod, "_BRIDGE_TURN_GRACE_SECONDS", 1.5)
         session = _session(fake_claude, expose_hermes_tools=False)
         session._tool_bridge = SimpleNamespace(
-            active=True, in_flight=1, last_active=time.monotonic()
+            active=True, in_flight=1, last_active=time.monotonic(), resume_calls=lambda: None,
         )
         try:
             session.ensure_started()
@@ -1337,7 +1451,7 @@ class TestToolBridgeWiring:
         monkeypatch.setattr(session_mod, "_BRIDGE_TURN_GRACE_SECONDS", 1.0)
         session = _session(fake_claude, expose_hermes_tools=False)
         session._tool_bridge = SimpleNamespace(
-            active=True, in_flight=1, last_active=time.monotonic()
+            active=True, in_flight=1, last_active=time.monotonic(), resume_calls=lambda: None,
         )
         try:
             session.ensure_started()

@@ -785,6 +785,9 @@ def execute_code(
     if _guard.get("user_approved"):
         from tools.interrupt import clear_current_thread_interrupt
         clear_current_thread_interrupt()
+    from tools.interrupt import NOT_STARTED_STOPPED, is_interrupted as _stopped
+    if _stopped():
+        return _error_result(NOT_STARTED_STOPPED)
     from hermes_cli.observability.shared_metrics_loop import record_execution_backend
     from tools.environments.sandbox_scope import hosted_scope
     # A hosted agent's code runs only in its sandbox, never in a kernel on this host.

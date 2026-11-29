@@ -763,6 +763,37 @@ def _captcha_prepare(code: str, env: dict, browser_cfg: dict, task_id: Optional[
 # instant; the deadline only guards against a process outside the group still holding a pipe.
 _POST_KILL_DRAIN_S = 10.0
 
+# How often a running browser script is checked against Stop. The script drives a real page, so
+# every moment after Stop is another click.
+_STOP_POLL_S = 0.1
+
+
+class _StoppedByPerson(Exception):
+    """Stop reached a browser script. ``started``: it was running, so pages may have changed."""
+
+    def __init__(self, started: bool):
+        super().__init__("stopped")
+        self.started = started
+
+
+def _communicate_until_stopped(proc, code, timeout):
+    """``proc.communicate`` in slices, so Stop ends the script now instead of at its time limit
+    (up to ``_MAX_TIMEOUT_S``). The input goes with the first slice; ``communicate`` keeps its
+    place across a ``TimeoutExpired`` and loses no output."""
+    from tools.interrupt import is_interrupted
+    deadline = time.monotonic() + timeout
+    pending = code
+    while True:
+        if is_interrupted():
+            raise _StoppedByPerson(started=True)
+        left = deadline - time.monotonic()
+        try:
+            return proc.communicate(input=pending, timeout=max(0.0, min(_STOP_POLL_S, left)))
+        except subprocess.TimeoutExpired:
+            pending = None
+            if deadline - time.monotonic() <= 0:
+                raise
+
 
 def _kill_cli_process_group(proc) -> None:
     """SIGKILL the CLI's whole process group (POSIX; ``start_new_session`` made pgid == pid) or,
@@ -789,7 +820,13 @@ def _run_cli_killing_process_group(cmd, code, env, timeout):
     inherited the stdout/stderr pipes (browser_harness daemon / Chrome helper) is orphaned
     still holding them, and on Windows ``run()``'s unbounded post-kill ``communicate()`` then
     blocks on pipe EOF forever — so the tool call, plus its activity heartbeat, wedges (#106244).
+
+    Stop kills the group the same way (``_StoppedByPerson``): this wait was one blocking
+    ``communicate``, so a stopped turn's script went on clicking until it finished by itself.
     """
+    from tools.interrupt import is_interrupted
+    if is_interrupted():
+        raise _StoppedByPerson(started=False)
     target = _run_as_target() if os.name == "posix" else None
     popen_env, popen_cwd = env, None
     if target is not None:
@@ -805,8 +842,8 @@ def _run_cli_killing_process_group(cmd, code, env, timeout):
     )
     proc._hermes_run_as = target
     try:
-        stdout, stderr = proc.communicate(input=code, timeout=timeout)
-    except subprocess.TimeoutExpired:
+        stdout, stderr = _communicate_until_stopped(proc, code, timeout)
+    except (subprocess.TimeoutExpired, _StoppedByPerson):
         _kill_cli_process_group(proc)
         with contextlib.suppress(subprocess.TimeoutExpired):
             proc.communicate(timeout=_POST_KILL_DRAIN_S)
@@ -1266,6 +1303,11 @@ def browser_exec(code: str, session: str = "", timeout_s: int = _DEFAULT_TIMEOUT
         owning = schedule(lambda: _own_harness_daemon_until_owned(env), _OWN_DURING_CALL_S)
         try:
             return {"proc": _run_cli_killing_process_group(cmd, code, env, timeout)}
+        except _StoppedByPerson as e:
+            from tools.interrupt import NOT_STARTED_STOPPED
+            return {"error_result": tool_error(
+                "Stopped by the person while this browser script was running. It may already have acted on "
+                "the page. Do not run it again unless the person asks." if e.started else NOT_STARTED_STOPPED)}
         except subprocess.TimeoutExpired:
             return {"error_result": tool_error(
                 f"browser-use exec timed out after {timeout}s. The daemon may still be working; retry "

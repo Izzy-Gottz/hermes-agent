@@ -1441,7 +1441,12 @@ def _run_foreground(
         from tools.interrupt import clear_current_thread_interrupt
         clear_current_thread_interrupt()
 
+    from tools.interrupt import NOT_STARTED_STOPPED, is_interrupted
     for retry_count in range(max_retries + 1):
+        if is_interrupted():  # Stop during the approval, or during a retry's wait
+            return _error_json(NOT_STARTED_STOPPED if retry_count == 0 else
+                               "Stopped. An earlier attempt failed and may have had an effect; it was not retried.",
+                               exit_code=130)
         try:
             command_cwd = _resolve_command_cwd(
                 workdir=workdir, default_cwd=plan.cwd, session_key=cwd_key, env_type=env_type,

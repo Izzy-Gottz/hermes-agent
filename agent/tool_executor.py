@@ -54,6 +54,7 @@ from agent.tool_dispatch_helpers import (
     _context_pruned_argument_paths, _plan_tool_batch_segments, make_tool_result_message,
 )
 from session_rules.turns import _is_multimodal_tool_result, _multimodal_text_summary
+from tools.interrupt import NOT_STARTED_STOPPED, is_stopped
 from tools.terminal_tool_lifecycle import get_active_env
 from tools.thread_context import propagate_context_to_thread
 from tools.tool_result_storage import (
@@ -564,6 +565,9 @@ def _registered_tool_worker(agent):
     tid = threading.current_thread().ident
     with agent._tool_worker_threads_lock:
         agent._tool_worker_threads.add(tid)
+    # A Stop that fanned out before this registration still applies to this call.
+    if getattr(agent, "_interrupt_requested", False) is True:
+        _interrupt_worker_tids(agent, [tid], reason=getattr(agent, "_tool_interrupt_reason", None))
     try:
         yield tid
     finally:
@@ -579,6 +583,9 @@ _NO_REASON = object()
 def _interrupt_worker_tids(agent, tids, *, reason=_NO_REASON) -> None:
     """Raise the interrupt bit on each worker tid (best-effort, via ``run_agent``)."""
     kwargs = {} if reason is _NO_REASON else {"reason": reason}
+    hard = getattr(agent, "_hard_interrupt_requested", None)
+    if isinstance(hard, threading.Event) and hard.is_set():
+        kwargs["latch"] = True
     for tid in tids:
         with contextlib.suppress(Exception):
             _ra()._set_interrupt(True, tid, **kwargs)
@@ -733,6 +740,10 @@ def _dispatch_authorized_once(
                 "argument_paths": pruned_paths,
             }
             block_error_type = _PRUNED_TOOL_ARGUMENTS_ERROR
+
+    # Stop may have landed while a hook waited on a person: their late answer starts nothing.
+    if block_body is None and is_stopped():
+        block_body, block_error_type = {"error": NOT_STARTED_STOPPED}, "tool_interrupted"
 
     guardrail_decision = None
     if block_body is None:

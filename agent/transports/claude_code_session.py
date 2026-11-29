@@ -289,6 +289,10 @@ _STDERR_KEEP_LINES = 200
 
 # Queue sentinels emitted by the reader thread. Never valid stream-json.
 _EOF = object()
+#: Queued by a Stop so a turn waiting out a long silence notices it now.
+_WAKE = "hermes_interrupt_wake"
+#: How long a stopped turn waits for its tools to end before the session is retired.
+_STOP_TOOLS_SECONDS = 15.0
 
 #: What ``claude --effort`` accepts, lowest first — the CLI's own scale, the
 #: same for every model it serves. There is no "off" on it.
@@ -1812,6 +1816,12 @@ class ClaudeCodeSession:
     def request_interrupt(self) -> None:
         """Idempotent: ask the active turn to stop. Safe from any thread."""
         self._interrupt_event.set()
+        # First, and whatever the CLI does next: the tools run in its MCP server, a separate
+        # process the agent's own interrupt does not reach.
+        if self._tool_bridge is not None:
+            self._tool_bridge.stop_calls()
+        if self._turn_active:
+            self._lines.put({"type": _WAKE})  # the turn may be waiting out a long silence
         proc = self._proc
         if self._turn_active and proc is not None and proc.poll() is None:
             # stream-json control channel: the CLI aborts the in-flight model
@@ -1974,8 +1984,19 @@ class ClaudeCodeSession:
             result.should_retire = True
             return result
 
+        if self._tool_bridge is not None:
+            self._tool_bridge.resume_calls()
         self._turn_active = True
-        self._interrupt_event.clear()
+        # Checked after resume_calls, never cleared: clearing here erased a Stop that landed
+        # while the turn was starting, and the turn ran in full.
+        if self._interrupt_event.is_set():
+            self._turn_active = False
+            if self._tool_bridge is not None:
+                self._tool_bridge.stop_calls()
+            if not silent:  # a warm-up leaves the Stop for the turn it was meant for
+                self._interrupt_event.clear()
+            result.interrupted = True
+            return result
         if opening_effort:
             self._begin_opening_effort(opening_effort)
         if not self._write(self._user_message(content)):
@@ -1984,6 +2005,10 @@ class ClaudeCodeSession:
             result.should_retire = True
             return result
 
+        if self._interrupt_event.is_set():
+            self.request_interrupt()  # its first control request went out ahead of the message
+
+        interrupted_at: Optional[float] = None
         started_at = time.monotonic()
         deadline = started_at + turn_timeout
         bridge_grace = _BRIDGE_TURN_GRACE_SECONDS if self._tool_bridge else 0.0
@@ -2006,7 +2031,16 @@ class ClaudeCodeSession:
                 if self._interrupt_event.is_set():
                     # request_interrupt() already sent the control request;
                     # give the CLI a short grace period to emit its `result`.
-                    wait = min(wait, _INTERRUPT_GRACE_SECONDS)
+                    # One grace from the Stop, not one per line: a CLI that kept talking
+                    # was never out of time.
+                    if interrupted_at is None:
+                        interrupted_at = now
+                    left = interrupted_at + _INTERRUPT_GRACE_SECONDS - now
+                    if left <= 0:
+                        self._kill(proc)
+                        result.should_retire = True
+                        break
+                    wait = min(wait, left)
                 window_start = time.monotonic()
                 try:
                     obj = self._lines.get(timeout=wait)
@@ -2045,6 +2079,8 @@ class ClaudeCodeSession:
                     )
                     result.should_retire = True
                     break
+                if obj is not _EOF and obj.get("type") == _WAKE:
+                    continue
                 if obj is _EOF:
                     # Only the live process' reader may enqueue _EOF (identity
                     # check in _read_stdout), so this is authoritative.
@@ -2073,7 +2109,13 @@ class ClaudeCodeSession:
             self._drain_pending(projector, result)
         if self._interrupt_event.is_set():
             result.interrupted = True
-        self._interrupt_event.clear()
+            # The turn is over when its tools are, not when the CLI says so.
+            bridge = self._tool_bridge
+            if bridge is not None and not bridge.wait_idle(_STOP_TOOLS_SECONDS):
+                logger.warning("claude-code: a tool had not ended %.0fs after Stop", _STOP_TOOLS_SECONDS)
+                result.should_retire = True
+        if not silent:  # as above: a Stop during the warm-up is for the turn behind it
+            self._interrupt_event.clear()
         projector.finish(result)
         if not silent:
             logger.info(

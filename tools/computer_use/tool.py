@@ -489,7 +489,14 @@ def _run_steps_once(steps, names, kwargs):
     earlier one landed, and that is as true on round four as on round one.
     """
     results = []
+    from tools.interrupt import is_interrupted
     for index, step in enumerate(steps):
+        if is_interrupted():
+            return json.dumps({
+                "ok": False, "action": "steps", "code": "stopped", "completed": index, "of": len(steps),
+                "error": f"Stopped by the person. {len(steps) - index} of {len(steps)} steps were not run.",
+                "results": [_as_jsonable(r) for r in results],
+            })
         out = handle_computer_use(dict(step), _nested=True, **kwargs)
         results.append(out)
         if _step_failed(out):

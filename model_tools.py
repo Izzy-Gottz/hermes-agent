@@ -1049,6 +1049,11 @@ def handle_function_call(
         if blocked is not None:
             result, error_type, error_message = blocked
             return _emit(result, status="blocked", error_type=error_type, error_message=error_message)
+        # Stop may have landed while a hook waited on a person: their late answer starts nothing.
+        from tools.interrupt import NOT_STARTED_STOPPED, is_stopped
+        if is_stopped():
+            return _emit(tool_error(NOT_STARTED_STOPPED), status="cancelled", error_type="tool_interrupted",
+                         error_message=NOT_STARTED_STOPPED)
 
         # Any non-read/search tool resets the consecutive-read-loop counter.
         if function_name not in _READ_SEARCH_TOOLS:

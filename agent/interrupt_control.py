@@ -149,12 +149,13 @@ def _ic_signal_tool_workers(agent, active: bool, **kw) -> None:
     if tracker is None or tracker_lock is None:
         return
     with tracker_lock:
-        worker_tids = list(tracker)
-    for tid in worker_tids:
-        try:
-            _set_interrupt(active, tid, **kw)
-        except Exception:
-            pass
+        # Under the lock: a worker leaves the tracker before it clears its own bit, so a Stop can
+        # never land on a tid that has already moved on to another call.
+        for tid in list(tracker):
+            try:
+                _set_interrupt(active, tid, **kw)
+            except Exception:
+                pass
 
 
 class InterruptControlMixin:
@@ -253,15 +254,16 @@ class InterruptControlMixin:
         # Cron turns request on the conversation thread (no nested interrupt-worker deadlock); their client
         # is registered here so this cross-thread interrupt can still shut the sockets.
         _ic_abort_active_request(self, "interrupt_abort", "Failed to abort active inline request")
+        _latch = {"latch": True} if hard_cancel else {}
         # Scope the tool interrupt to this agent's execution thread so other in-process agents are unaffected.
         if self._execution_thread_id is not None:
-            _set_interrupt(True, self._execution_thread_id, reason=tool_interrupt_reason)
+            _set_interrupt(True, self._execution_thread_id, reason=tool_interrupt_reason, **_latch)
             self._interrupt_thread_signal_pending = False
         else:
             # Interrupt arrived before run_conversation bound the execution thread: defer the tool-level
             # signal instead of targeting the caller thread.
             self._interrupt_thread_signal_pending = True
-        _ic_signal_tool_workers(self, True, reason=tool_interrupt_reason)
+        _ic_signal_tool_workers(self, True, reason=tool_interrupt_reason, **_latch)
         # Propagate interrupt to any running child agents (subagent delegation)
         with self._active_children_lock:
             children_copy = list(self._active_children)
@@ -303,7 +305,9 @@ class InterruptControlMixin:
         self._interrupt_thread_signal_pending = False
         if self._execution_thread_id is not None:
             _set_interrupt(False, self._execution_thread_id)
-        _ic_signal_tool_workers(self, False)
+        # Not the tool workers: one still tracked is still running (an abandoned call), and lifting
+        # its Stop here let it carry on into the next turn. Each clears its own bit as it exits
+        # (tool_executor._registered_tool_worker), so a recycled tid still starts clean.
         if hard_cancel:
             # Hard stop only (see docstring). The comment that used to run unconditionally here
             # claimed a hard interrupt supersedes the steer — but nothing gated this wipe on

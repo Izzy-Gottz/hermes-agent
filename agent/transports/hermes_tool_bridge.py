@@ -60,6 +60,7 @@ called by ``hermes_tools_mcp_server`` (:func:`call_bridged_tool`).
 
 from __future__ import annotations
 
+import contextlib
 import errno
 import hmac
 import json
@@ -76,6 +77,11 @@ import tempfile
 import threading
 import time
 from typing import Any, Callable, Optional
+
+from tools.interrupt import NOT_STARTED_STOPPED
+
+#: Sent down a hold to stop the call behind it. Nothing else is ever sent after the reply.
+_STOP_LINE = b'{"op": "stop"}\n'
 
 logger = logging.getLogger(__name__)
 
@@ -229,6 +235,9 @@ class ToolBridge:
         self._in_flight_lock = threading.Lock()
         self._workers: "set[threading.Thread]" = set()
         self._held: "set[socket.socket]" = set()
+        # Set while the current turn is being stopped (``stop_calls``): what is running in the
+        # child's server is told to stop, and nothing new may start until ``resume_calls``.
+        self._stopping = False
         # The key the child's MCP server signs fixable-failure fields with
         # (tools/fix_reasons.py, "Proof of origin"). Trusted in this process
         # from start() to close(); handed out ONCE, to the first caller of
@@ -327,6 +336,38 @@ class ToolBridge:
     def set_dispatch(self, dispatch: Callable[[str, dict], Any]) -> None:
         """Point the bridge at the agent instance driving the current turn."""
         self._dispatch = dispatch
+
+    def stop_calls(self) -> None:
+        """Stop what this turn is running, and refuse anything new until ``resume_calls``.
+
+        The child's tools run in its MCP server, a separate process: the agent's interrupt
+        never reached them. Asking the CLI to interrupt only asks the CLI, so a browser script or a
+        command in that server carried on after Stop. Each running call holds a connection
+        here (``bridge_hold``), so Stop goes down that connection, whatever the CLI does.
+        """
+        with self._lock:
+            self._stopping = True
+            held = list(self._held)
+        for conn in held:
+            try:
+                conn.send(_STOP_LINE, getattr(socket, "MSG_DONTWAIT", 0))
+            except OSError:  # gone, or not reading: closing the line says stop as well
+                with contextlib.suppress(OSError):
+                    conn.shutdown(socket.SHUT_RDWR)
+
+    def resume_calls(self) -> None:
+        """A new turn: calls may start again."""
+        with self._lock:
+            self._stopping = False
+
+    def wait_idle(self, timeout: float) -> bool:
+        """Wait up to ``timeout`` for every call to end; True when none is left."""
+        end = time.monotonic() + timeout
+        while self.active:
+            if time.monotonic() >= end:
+                return False
+            time.sleep(0.05)
+        return True
 
     def set_allowed_tools(self, allowed: "tuple[str, ...] | list[str]") -> None:
         """Re-narrow what may be dispatched when the driving agent changes."""
@@ -601,13 +642,18 @@ class ToolBridge:
             if self._closed:
                 _write_message(conn, self._closed_reply())
                 return
-            self._held.add(conn)
-        with self._in_flight_lock:
-            self._holds += 1
-            self._last_active = time.monotonic()
-        try:
+            if self._stopping:
+                _write_message(conn, {"ok": False, "stopped": True, "error": "tool bridge: this turn was stopped"})
+                return
+            # The reply goes out before the connection is in ``_held``, so a Stop can only follow it.
+            conn.settimeout(_REPLY_WRITE_TIMEOUT)
             _write_message(conn, {"ok": True, "result": ""})
             conn.settimeout(None)
+            self._held.add(conn)
+            with self._in_flight_lock:
+                self._holds += 1
+                self._last_active = time.monotonic()
+        try:
             while True:
                 if not conn.recv(4096):
                     return
@@ -686,6 +732,8 @@ class ToolBridge:
         args = payload.get("args")
         if not isinstance(args, dict):
             args = {}
+        if self._stopping:
+            return {"ok": False, "error": NOT_STARTED_STOPPED}
         metered = tool in _METERED_TOOLS
         if metered and not self._slots.acquire(blocking=False):
             return {
@@ -957,6 +1005,22 @@ class bridge_hold:
         self._env = env
         self._connect_timeout = connect_timeout
         self._conn: Optional[socket.socket] = None
+        #: The parent said this turn was stopped: the caller must not run the tool.
+        self.stopped = False
+        self._tid: Optional[int] = None
+        self._watcher: Optional[threading.Thread] = None
+        self._state_lock = threading.Lock()
+        self._done = False
+
+    def _watch(self, conn: socket.socket) -> None:
+        """Stop this call when the parent says so, or when the parent is gone and nobody can."""
+        from tools.interrupt import set_interrupt
+        with contextlib.suppress(OSError):
+            conn.recv(64)  # the only thing sent down a hold is Stop; b"" is the parent closing
+        with self._state_lock:
+            if not self._done:
+                self.stopped = True
+                set_interrupt(True, self._tid, reason="stopped by the person", latch=True)
 
     def __enter__(self) -> "bridge_hold":
         path, token = bridge_address(self._env)
@@ -967,11 +1031,16 @@ class bridge_hold:
         try:
             conn.connect(path)
             _write_message(conn, {"token": token, "op": "hold"})
-            reply = _read_message(conn)
+            reply = _read_hold_reply(conn)
+            if reply.get("stopped"):
+                self.stopped = True
             if not reply.get("ok"):
                 raise BridgeError(str(reply.get("error") or "hold refused"))
             conn.settimeout(None)
             self._conn = conn
+            self._tid = threading.get_ident()
+            self._watcher = threading.Thread(target=self._watch, args=(conn,), name="tool-stop-watch", daemon=True)
+            self._watcher.start()
         except Exception:
             logger.debug("tool bridge: could not hold the line", exc_info=True)
             try:
@@ -982,12 +1051,34 @@ class bridge_hold:
 
     def __exit__(self, *exc) -> bool:
         conn, self._conn = self._conn, None
+        with self._state_lock:
+            self._done = True  # from here the watcher can no longer stop this thread's next call
+            stopped = self._tid is not None and self.stopped
+        if stopped:
+            from tools.interrupt import set_interrupt
+            set_interrupt(False, self._tid)
         if conn is not None:
+            with contextlib.suppress(OSError):
+                conn.shutdown(socket.SHUT_RDWR)  # wakes the watcher, and tells the parent we are done
+            if self._watcher is not None:
+                self._watcher.join(timeout=1.0)
             try:
                 conn.close()
             except OSError:
                 pass
         return False
+
+
+def _read_hold_reply(conn: socket.socket) -> dict:
+    """The reply line and not a byte more: a Stop can be right behind it, and a buffered read
+    would take that Stop and throw it away."""
+    raw = b""
+    while not raw.endswith(b"\n"):
+        byte = conn.recv(1)
+        if not byte or len(raw) > 4096:
+            raise BridgeError("tool bridge: no reply to the hold")
+        raw += byte
+    return json.loads(raw)
 
 
 def socket_is_live(path: str, *, timeout: float = 0.5) -> bool:
