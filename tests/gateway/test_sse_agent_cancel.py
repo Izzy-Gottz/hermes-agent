@@ -38,6 +38,31 @@ def _make_request():
 # Tests
 # ---------------------------------------------------------------------------
 
+def test_a_client_that_leaves_before_the_agent_exists_still_stops_it():
+    """The thread building the agent outlives its cancelled wrapper, so the Stop waits for it."""
+    from gateway.platforms import api_server
+
+    stopped = []
+
+    class Agent:
+        def hard_interrupt(self, message=None, *, tool_reason=None):
+            stopped.append(message)
+
+    async def run(agent_ref):
+        task = asyncio.ensure_future(asyncio.sleep(30))
+        await api_server._abandon_agent_task(agent_ref, task, "SSE client disconnected")
+        assert task.cancelled()
+
+    ref, agent = [None], Agent()
+    asyncio.run(run(ref))
+    assert stopped == []
+    ref[0] = agent  # what _run_agent does once the agent is built
+    api_server._stop_if_abandoned(ref, agent)
+    assert stopped == ["SSE client disconnected"]
+    api_server._stop_if_abandoned([agent], agent)  # nobody left: nothing to stop
+    assert len(stopped) == 1
+
+
 class TestSSEAgentCancelOnDisconnect:
     """gateway/platforms/api_server.py — _write_sse_chat_completion()"""
 

@@ -131,6 +131,24 @@ class TestRegistry:
         assert a2._claude_code_session.pid == pid  # one spawn, same pid
         assert rt.registered_session_count() == 1
 
+    def test_a_stop_while_waiting_for_the_session_stops_the_turn(self):
+        """Stop pressed while this turn waits behind another: it has no session to stop yet, and
+        used to run in full once its place came."""
+        import threading
+
+        first = _agent("shared")
+        _turn(first, "one")
+        entry = rt._REGISTRY[next(iter(rt._REGISTRY))]
+        second, got = _agent("shared"), {}
+        with entry.turn_lock:
+            t = threading.Thread(target=lambda: got.update(_turn(second, "two")), daemon=True)
+            t.start()
+            time.sleep(0.2)
+            second._interrupt_requested = True
+        t.join(15)
+        assert got["interrupted"] is True and "echo" not in (got["final_response"] or "")
+        assert "echo: three" in _turn(_agent("shared"), "three")["final_response"]
+
     def test_different_sessions_get_different_processes(self):
         a1, a2 = _agent("A"), _agent("B")
         _turn(a1)

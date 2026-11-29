@@ -1865,6 +1865,10 @@ def _run_claude_code_turn_body(
                 agent, registry_key, session, spawned=not _was_alive, entered=_t_entered,
                 dispatch=_t_dispatch, started=_t_started, now=_mark(), opening=_opening,
             ))
+            if getattr(agent, "_interrupt_requested", False) is True:
+                # Stop came while this turn waited for its place or for claude to start, when
+                # the agent had no session to pass it to. From here on it has one.
+                session.request_interrupt()
             turn = session.run_turn(
                 user_input=_turn_input,
                 turn_timeout=float(cfg.get("turn_timeout") or 600.0),

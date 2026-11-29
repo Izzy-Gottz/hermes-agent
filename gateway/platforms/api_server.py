@@ -827,11 +827,23 @@ def _responses_usage_payload(usage: dict[str, Any]) -> dict[str, int]:
     return {key: usage.get(key, 0) for key in _USAGE_TOKEN_KEYS}
 
 
+def _stop_if_abandoned(agent_ref: Any, agent: Any) -> None:
+    """Stop an agent whose client left while it was being built: cancelling the task wrapper does
+    not stop the thread building it, and the turn used to run in full with nobody there."""
+    if len(agent_ref) > 1:
+        reason = str(agent_ref[1])
+        request_hard_interrupt(agent, reason, tool_reason=reason.lower())
+
+
 async def _abandon_agent_task(
     agent_ref, agent_task, reason: str, *,
     reap_source: str = "api_server_sse_disconnect", await_cancel: bool = True) -> None:
     """Interrupt + reap an abandoned SSE agent run, then cancel its task wrapper.
     ``await_cancel=False`` on the CancelledError path, which must not await in the handler."""
+    if isinstance(agent_ref, list):
+        # Left for an agent still being built (``_stop_if_abandoned``). Written before the read
+        # below, and read there after the agent is published, so one side always sees the other.
+        agent_ref.append(reason)
     agent = agent_ref[0] if agent_ref else None
     if agent is not None:
         with suppress(Exception):
@@ -3975,6 +3987,7 @@ class APIServerAdapter(OpenAICompatRoutesMixin, BasePlatformAdapter):
                         agent._voice_turn_pending = True  # auxiliary.voice_chat route
                     if agent_ref is not None:
                         agent_ref[0] = agent
+                        _stop_if_abandoned(agent_ref, agent)
                     if resume_unanswered_turn:
                         # A dispatcher's re-run of a failed delivery turn: the DM's own row is already
                         # in the store (the failed attempt persisted it at turn start), so continue THAT
