@@ -300,6 +300,8 @@ def record_start(run: Any) -> None:
 
     def _do(ledger):
         for _ in range(_CAS_TRIES):
+            if _stopped_by_person(child):
+                auto["auto_off"] = STOPPED_BY_PERSON
             stored = ledger.get_subagent(subagent_id=sid)
             prev = _as_record(stored) or {}
             with _active_subagents_lock:
@@ -402,6 +404,22 @@ def checkpoint(run: Any) -> None:
     _write(durable.get("db"), _do)
 
 
+# (fork) ``auto_off`` of a child whose background job a person stopped (``async_delegation.interrupt_delegation``).
+STOPPED_BY_PERSON = "the person stopped its job"
+
+
+def _stopped_by_person(child: Any) -> bool:
+    from tools.async_delegation import stop_requested
+    return stop_requested(getattr(child, "_delegation_unit_id", None))
+
+
+def note_unit_stopped(unit_id: str) -> int:
+    """(fork) A person stopped this background job. Written now, so no ending of its children (a provider limit, a
+    gateway shutdown, a crash) lets the scheduler restart them; ``action='continue'`` still can."""
+    return sum(_write(db, lambda ledger: ledger.stop_unit_subagents(unit_id=unit_id, note=STOPPED_BY_PERSON)) or 0
+               for db in _profile_dbs())
+
+
 def stop_cause_live(run: Any) -> Optional[str]:
     """``gateway_shutdown`` when the gateway's shutdown stopped this child (``note_gateway_shutdown`` marked it, or
     its own turn recorded the shutdown interrupt), else None."""
@@ -464,7 +482,9 @@ def record_stop(run: Any, entry: Optional[dict[str, Any]]) -> None:
             if isinstance(session_id, str) and session_id:
                 record["session_id"] = session_id
             record["auto_promised"] = bool(durable.get("promised"))
-            if durable.get("gave_up"):
+            if _stopped_by_person(run.child):  # asked after ``stamp_entry`` promised a resume, too
+                record.update(auto_off=STOPPED_BY_PERSON, auto_note=STOPPED_BY_PERSON, auto_promised=False)
+            elif durable.get("gave_up"):
                 record["auto_gave_up"] = record["auto_note"] = durable["gave_up"]
             if _finish(ledger, sid, record, entry, live_cause or record.get("stop_cause"), cwd=cwd, expected=stored):
                 return True

@@ -291,6 +291,10 @@ class SubagentLedger(Protocol):
         """A person stopped, reset or closed a conversation, in one write: every child row of a ledger unit matching any given selector (``origin_session``, ``origin_ui_session_id``, ``parent_session_id``) that is ``claimed``, ``resumable`` (owed only with ``promised_only``) or owed ``expired`` is noted ``superseded`` (an unstarted automatic claim included), or its expired debt cancelled, or a manual claim's cancel recorded. Returns how many; no selector is 0 with no write."""
         ...
 
+    def stop_unit_subagents(self, *, unit_id: str, note: str) -> int:
+        """(fork) A person stopped the ledger unit ``unit_id``, in one write: its ``running``, ``resumable`` and ``expired`` rows take ``auto_off`` and ``auto_note`` ``note`` with their debt cleared, ``updated_at`` stamped, their state kept (the parent may still continue them); an unstarted automatic claim is noted ``stopped``. Returns how many."""
+        ...
+
     def dismiss_subagent(self, *, expected: SubagentRecord, note: str, now: Optional[float] = None) -> Optional[Literal["dismissed", "recorded"]]:
         """The parent's stop on a waiting child it owns, while the row still equals ``expected`` (the caller judged ownership and eligibility on it): a manual claim records the cancel as ``stopped`` (``recorded``); else the row is noted ``stopped`` and unpinned from ``resumable`` or ``superseded`` or an unstarted automatic claim, or its expired debt is cancelled (``dismissed``). None when nothing changed or the row moved."""
         ...

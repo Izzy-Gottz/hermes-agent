@@ -392,6 +392,18 @@ class SubagentRecords:
                           or self.cancel_manual_subagent_claim(subagent_id=sid, state=S.SUPERSEDED, note=note, now=now))
         return moved
 
+    def stop_unit_subagents(self, *, unit_id: str, note: str) -> int:
+        now, moved = time.time(), 0
+        for row in [r for r in self._subagents().values() if r["document"].get("unit_id") == unit_id]:
+            if row["state"] in (S.RUNNING, S.RESUMABLE, S.EXPIRED):
+                row["document"].update(auto_off=note, auto_note=note, auto_promised=False)
+                row["updated_at"] = now
+                moved += 1
+            else:
+                moved += bool(self.note_subagent(subagent_id=row["subagent_id"], note=note, state=S.STOPPED,
+                                                 from_states=(), unstarted_claim=True, now=now))
+        return moved
+
     def dismiss_subagent(self, *, expected: SubagentRecord, note: str, now: Optional[float] = None) -> Optional[Literal["dismissed", "recorded"]]:
         at = time.time() if now is None else now
         sid = expected.subagent_id

@@ -514,6 +514,19 @@ class SubagentLedgerVerbs:
                        for sid, unit in rows if unit in units)
         return int(self._subagent_write(_do, 0) or 0)
 
+    def stop_unit_subagents(self, *, unit_id: str, note: str) -> int:
+        def _do(conn):
+            now = time.time()
+            done = conn.execute(
+                "UPDATE resumable_subagents SET record_json=json_set(record_json, '$.auto_off', ?, '$.auto_note', ?, "
+                f"{CANCEL_DEBT}), updated_at=? WHERE json_extract(record_json, '$.unit_id')=? "
+                "AND state IN ('running','resumable','expired')", (note, note, now, unit_id)).rowcount
+            claimed = conn.execute("SELECT subagent_id FROM resumable_subagents WHERE state='claimed' "
+                                   "AND json_extract(record_json, '$.unit_id')=?", (unit_id,)).fetchall()
+            return done + sum(_note(conn, sid, state=SubagentState.STOPPED, note=note, now=now, from_states=(),
+                                    unstarted_claim=True) for (sid,) in claimed)
+        return int(self._subagent_write(_do, 0) or 0)
+
     def dismiss_subagent(self, *, expected: SubagentRecord, note: str,
                          now: Optional[float] = None) -> Optional[Literal["dismissed", "recorded"]]:
         at = _at(now)

@@ -472,6 +472,25 @@ def test_supersede_for_session_cancels_every_waiting_child_of_its_units(coord):
     assert coord.get_subagent(subagent_id="other").state is S.RESUMABLE
 
 
+def test_a_stopped_units_children_keep_their_state_and_are_never_resumed(store):
+    coord = store.coordination
+    _auto_claimed(store, unit_id="u-1")  # sa-1
+    for sid, state in (("run", S.RUNNING), ("res", S.RESUMABLE), ("exp", S.EXPIRED), ("done", S.COMPLETED)):
+        seed(coord, sid, state, now=T0, unit_id="u-1", auto_promised=True, auto_attempts=0)
+    seed(coord, "other", S.RESUMABLE, now=T0, unit_id="u-2", auto_promised=True, auto_attempts=0)
+    # CONTRACT: that unit's unfinished rows opt out with their debt cleared; an unstarted claim ends ``stopped``.
+    assert coord.stop_unit_subagents(unit_id="u-1", note="why") == 4
+    for sid, state in (("run", S.RUNNING), ("res", S.RESUMABLE), ("exp", S.EXPIRED)):
+        row = coord.get_subagent(subagent_id=sid)
+        assert (row.state, row.document["auto_off"], row.document["auto_note"], row.document["auto_promised"]) == (
+            state, "why", "why", False)
+    assert coord.get_subagent(subagent_id="sa-1").state == S.STOPPED
+    assert "auto_off" not in doc(coord, "done") and "auto_off" not in doc(coord, "other")
+    claim = dict(expected_attempts=0, parent_session_id=SessionId("p-1"), owner_pid=1, owner_started_at=1)
+    assert coord.claim_auto_resume(subagent_id="res", **claim).record is None
+    assert coord.claim_auto_resume(subagent_id="other", **claim).record is not None
+
+
 def test_dismiss_under_compare_and_swap(coord):
     seed(coord, "res", S.RESUMABLE, now=T0, auto_promised=True)
     expected = coord.get_subagent(subagent_id="res")
