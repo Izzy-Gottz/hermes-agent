@@ -3890,7 +3890,8 @@ class APIServerAdapter(OpenAICompatRoutesMixin, BasePlatformAdapter):
         restrict_toolsets: Optional[list[str]] = None,
         relay_metadata: Optional[dict[str, Any]] = None, notification_category: str = "result",
         resume_unanswered_turn: bool = False, approval_notify_callback=None,
-        approval_session_key: Optional[str] = None, walked_from: Optional[str] = None) -> tuple:
+        approval_session_key: Optional[str] = None, walked_from: Optional[str] = None,
+        stop_when_client_leaves: bool = False) -> tuple:
         """Create an agent and run one turn in a thread executor -> ``(result, usage)``.
         ``restrict_toolsets`` narrows this turn's toolset (narrow-only, fail-closed).
         ``approval_notify_callback`` (with ``approval_session_key``) routes dangerous-command
@@ -3902,6 +3903,8 @@ class APIServerAdapter(OpenAICompatRoutesMixin, BasePlatformAdapter):
         producers whose client can address the id again pass "1" (see
         ``_bind_api_server_session``).
         ``turn_author`` only labels the turn for memory attribution. It grants nothing.
+        ``stop_when_client_leaves`` makes a closed connection this turn's Stop under session authority;
+        without one, ``_abandon_agent_task`` already interrupts the agent.
         ``resume_unanswered_turn`` marks a policy-gated re-run of a turn whose user row the failed attempt
         already persisted: the transcript's unanswered tail row is adopted from ``conversation_history``
         as THIS turn's user message instead of being appended a second time
@@ -3921,7 +3924,8 @@ class APIServerAdapter(OpenAICompatRoutesMixin, BasePlatformAdapter):
                 bind_declared_conversation=bind_declared_conversation, request_id=request_id, run_owner_scope=run_owner_scope,
                 history_from_session=history_from_session, session_history_delivery=session_history_delivery,
                 turn_author=turn_author, resume_unanswered_turn=resume_unanswered_turn, relay_metadata=relay_metadata,
-                approval_notify_callback=approval_notify_callback, approval_session_key=approval_session_key)
+                approval_notify_callback=approval_notify_callback, approval_session_key=approval_session_key,
+                stop_when_client_leaves=stop_when_client_leaves)
         loop = asyncio.get_running_loop()
         # ContextVars do not follow run_in_executor threads: capture here, re-enter in _run().
         request_profile = _api_request_profile.get()

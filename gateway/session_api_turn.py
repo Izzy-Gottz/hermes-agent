@@ -192,12 +192,12 @@ def admit_api_turn(adapter, **kwargs):
     return run_steps(admit_api_steps(adapter, **kwargs))
 
 
-async def admit_api_turn_async(adapter, steps=None, **kwargs):
+async def admit_api_turn_async(adapter, steps=None, orphaned=None, **kwargs):
     """``admit_api_turn`` (or *steps*, a generator ending in ``admit_api_steps``) with every SQLite
     write off the owner loop, in admission order."""
     from gateway.session_authorities import require_active_authority
     authority = require_active_authority(adapter.gateway_runner)
-    return await run_steps_off_loop(authority, steps or admit_api_steps(adapter, **kwargs), orphaned=schedule_orphan)
+    return await run_steps_off_loop(authority, steps or admit_api_steps(adapter, **kwargs), orphaned=orphaned or schedule_orphan)
 
 
 def schedule_orphan(admitted):
@@ -361,8 +361,72 @@ def recover_authority_api_turns(adapter, authority):
             logging.getLogger(__name__).warning('API session %s paused: %s', sid, _refused_check(exc))
 
 
-async def run_api_turn(adapter, *, approval_notify_callback=None, approval_session_key=None, **kwargs):
-    admitted = await admit_api_turn_async(adapter, **kwargs)
+_STOP_RETRY_S = 0.1
+_STOP_PATIENCE_S = 120.0
+
+
+async def stop_left_turn(authority, ref, admission_id):
+    """Stop the one admission its client left: cancelled while queued, interrupted once claimed. A
+    busy store or a claim moving underneath is tried again, because a Stop that is dropped leaves
+    the turn running (or still to run) with nobody there. Never reaches another admission."""
+    import logging
+    from gateway.session_contract import SessionActor
+    from persistence import STORE_FAILURES
+    log = logging.getLogger(__name__)
+    actor = SessionActor('api', authority.profile_id,
+                         frozenset({'session:submit', 'session:control'}), 'api-left:' + admission_id)
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + _STOP_PATIENCE_S
+    while True:
+        try:
+            row = admission_row(authority_persistence(authority).admissions.get(admission_id=admission_id))
+            if row is not None and row['status'] == 'queued':
+                row = await authority.cancel_or_claimed(actor, ref, admission_id)
+            if row is None or row['status'] != 'started':
+                return
+            await authority.interrupt(actor, ref, row['generation'])
+            log.info('API client left; interrupted its turn %s', admission_id)
+            return
+        except (AuthorityRefusal, *STORE_FAILURES) as exc:
+            # A deleted session has no turn left; an owner on its way out refuses every control,
+            # and its retirement waits for this task.
+            final = getattr(exc, 'reason', '') in ('not_found', 'runtime_draining') or authority.retiring
+            if final or loop.time() >= deadline:
+                log.warning('API client left, but its turn %s could not be stopped: %s', admission_id, exc)
+                return
+        await asyncio.sleep(_STOP_RETRY_S)
+
+
+async def run_api_turn(adapter, *, stop_when_client_leaves=False, **kwargs):
+    """Admit and observe one API turn. An admission outlives its observer, which is what a client
+    that can ask for it again needs. One that cannot (``stop_when_client_leaves``) has nothing left
+    but the connection, and closing it is its Stop. Only ``_abandon_agent_task`` marks a client as
+    gone, so a gateway that is draining never reads as one."""
+    if not stop_when_client_leaves:
+        return await _run_api_turn(adapter, **kwargs)
+    from gateway.session_runtime_workers import track_mutation
+    agent_ref, admitted = kwargs.get('agent_ref') or (), []
+
+    def stop(turn):
+        authority, ref, row = turn[:3]
+        track_mutation(authority, stop_left_turn(authority, ref, row['admission_id']))
+
+    def orphaned(turn):
+        # Left while the admission was committing: it has not been scheduled, so it never starts.
+        stop(turn) if len(agent_ref) > 1 else schedule_orphan(turn)
+    try:
+        return await _run_api_turn(adapter, admitted_sink=admitted, orphaned=orphaned, **kwargs)
+    except asyncio.CancelledError:
+        if admitted and len(agent_ref) > 1:
+            stop(admitted[0])
+        raise
+
+
+async def _run_api_turn(adapter, *, approval_notify_callback=None, approval_session_key=None,
+                        admitted_sink=None, orphaned=None, **kwargs):
+    admitted = await admit_api_turn_async(adapter, orphaned=orphaned, **kwargs)
+    if admitted_sink is not None:
+        admitted_sink.append(admitted)
     if approval_notify_callback is None or not approval_session_key:
         return await observe_api_turn(admitted, **kwargs)
     # A streaming surface advertises its own run id (``chatcmpl-*`` / ``run_*``): bind it to this

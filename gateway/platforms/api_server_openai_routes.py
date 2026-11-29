@@ -1020,6 +1020,10 @@ class OpenAICompatRoutesMixin:
             # turn ends (POST /v1/runs/{id}/approval then answers 409) and sets the terminal status.
             approval_notify, end_stream_run = self._register_stream_approval(
                 request, completion_id, _stream_q, session_id)
+            if run_kwargs.get('run_owner_scope') is not None and run_kwargs.get('request_id') is None:
+                # No Idempotency-Key: this client can never ask for the turn again, so closing the
+                # stream is its Stop, as it is without session authority.
+                run_kwargs['stop_when_client_leaves'] = True
             agent_task, agent_ref = self._spawn_stream_agent(
                 _stream_q, on_done=end_stream_run, tool_start_callback=_on_tool_start,
                 tool_complete_callback=_on_tool_complete, approval_notify_callback=approval_notify,
