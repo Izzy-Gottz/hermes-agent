@@ -2113,6 +2113,8 @@ class ClaudeCodeSession:
             bridge = self._tool_bridge
             if bridge is not None and not bridge.wait_idle(_STOP_TOOLS_SECONDS):
                 logger.warning("claude-code: a tool had not ended %.0fs after Stop", _STOP_TOOLS_SECONDS)
+                if not bridge.end_stuck_server():
+                    logger.error("claude-code: a stopped tool is still running as this session is retired")
                 result.should_retire = True
         if not silent:  # as above: a Stop during the warm-up is for the turn behind it
             self._interrupt_event.clear()

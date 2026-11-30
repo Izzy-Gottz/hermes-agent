@@ -728,6 +728,9 @@ def _build_server(profile: Optional[str] = None) -> Any:
                         if hold.stopped:
                             from tools.interrupt import NOT_STARTED_STOPPED
                             return json.dumps({"error": NOT_STARTED_STOPPED, "tool": tool_name})
+                        if hold.unheld:
+                            from tools.interrupt import NOT_STARTED_UNREACHABLE
+                            return json.dumps({"error": NOT_STARTED_UNREACHABLE, "tool": tool_name})
                         return to_mcp_content(handle_function_call(tool_name, args or {}))
                 except BridgeError as exc:
                     # Not an exception the model should read as a crash: the

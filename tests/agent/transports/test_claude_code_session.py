@@ -733,15 +733,18 @@ class TestRetirement:
 
     def test_a_tool_that_will_not_end_retires_the_session(self, fake_claude, monkeypatch):
         monkeypatch.setattr(session_mod, "_STOP_TOOLS_SECONDS", 0.3)
+        ended: list = []
         session = _session(fake_claude)
         session._tool_bridge = SimpleNamespace(
             active=True, last_active=0.0, resume_calls=lambda: None, stop_calls=lambda: None,
-            wait_idle=lambda seconds: False)
+            wait_idle=lambda seconds: False,
+            end_stuck_server=lambda: ended.append(session.is_alive()) or True)
         try:
             session.ensure_started()
             threading.Timer(0.3, session.request_interrupt).start()
             result = session.run_turn("HANG", turn_timeout=30)
             assert result.interrupted and result.should_retire
+            assert ended == [True], "its server is found below claude, so claude must still be there"
         finally:
             session._tool_bridge = None
             session.close()

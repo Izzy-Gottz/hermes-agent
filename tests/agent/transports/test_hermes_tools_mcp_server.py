@@ -547,6 +547,43 @@ class TestLocalToolsHoldTheLine:
             bridge.close()
 
 
+    @pytest.mark.parametrize("why", ["stopped", "unreachable"])
+    def test_a_call_that_was_stopped_or_could_not_be_is_never_run(self, monkeypatch, tmp_path, why):
+        import json as _json
+
+        import mcp.server as mcp_server
+        import model_tools
+        from agent.transports import hermes_tools_mcp_server as m
+        from agent.transports.hermes_tool_bridge import (
+            BRIDGE_SOCKET_ENV, BRIDGE_TOKEN_ENV, ToolBridge,
+        )
+        from tools.interrupt import NOT_STARTED_STOPPED, NOT_STARTED_UNREACHABLE
+
+        bridge = ToolBridge(lambda t, a: t, directory=str(tmp_path))
+        bridge.start()
+        monkeypatch.setattr(mcp_server, "MCPServer", _RecordingServer)
+        monkeypatch.setattr(m, "discover_external_mcp_servers", lambda: [])
+        monkeypatch.setattr(
+            model_tools, "get_tool_definitions",
+            lambda **kw: [{"type": "function",
+                           "function": {"name": "terminal", "parameters": {}}}],
+        )
+        monkeypatch.setattr(
+            model_tools, "handle_function_call", lambda *a, **k: pytest.fail("the tool ran"))
+        monkeypatch.setenv(BRIDGE_SOCKET_ENV, bridge.socket_path)
+        monkeypatch.setenv(BRIDGE_TOKEN_ENV, bridge.token)
+        try:
+            server = m._build_server("claude-code")
+            if why == "stopped":
+                bridge.stop_calls()
+            else:
+                bridge.close()
+            out = _json.loads(server.tools["terminal"](command="ls"))
+            assert out["error"] == (NOT_STARTED_STOPPED if why == "stopped" else NOT_STARTED_UNREACHABLE)
+        finally:
+            bridge.close()
+
+
 class TestTheChildSeesWhatHermesWouldShow:
     """The core-tool guarantee has to survive the process boundary.
 

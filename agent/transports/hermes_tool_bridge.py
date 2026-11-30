@@ -68,6 +68,7 @@ import logging
 import os
 import secrets
 import shutil
+import signal
 import socket
 import stat
 import struct
@@ -82,6 +83,10 @@ from tools.interrupt import NOT_STARTED_STOPPED
 
 #: Sent down a hold to stop the call behind it. Nothing else is ever sent after the reply.
 _STOP_LINE = b'{"op": "stop"}\n'
+#: How long each signal in ``end_stuck_server`` is given.
+_END_SERVER_SECONDS = 2.0
+#: A hold that is not answered is tried again: a busy parent is not a missing one.
+_HOLD_ATTEMPTS = 3
 
 logger = logging.getLogger(__name__)
 
@@ -368,6 +373,31 @@ class ToolBridge:
                 return False
             time.sleep(0.05)
         return True
+
+    def end_stuck_server(self) -> bool:
+        """End the hermes-tools server whose call ignored Stop; True when nothing is left running.
+
+        Closing ``claude`` ends ``claude``, not the server below it, and a call still running there
+        would go on beside the next message. Call this while that ``claude`` is still alive. Only a
+        process holding a call here, below this session's ``claude``, and exactly the server Hermes
+        built for it is signalled, and all of that is checked again before each signal.
+        """
+        for sig in (signal.SIGTERM, signal.SIGKILL):
+            with self._lock:
+                pids = {_peer_pid(conn) for conn in self._held}
+                owner, server = self._fix_key_owner, self._fix_key_server
+            for pid in pids - {None, os.getpid(), owner}:
+                why = "not below this claude" if owner is None or not _is_descendant(pid, owner) \
+                    else _not_the_server(pid, server)
+                if why:
+                    logger.warning("tool bridge: a stopped call is still running in pid %s, left alone: %s", pid, why)
+                    continue
+                logger.warning("tool bridge: ending the tool server (pid %s): its call ignored Stop", pid)
+                with contextlib.suppress(OSError):
+                    os.kill(pid, sig)
+            if self.wait_idle(_END_SERVER_SECONDS):
+                return True
+        return False
 
     def set_allowed_tools(self, allowed: "tuple[str, ...] | list[str]") -> None:
         """Re-narrow what may be dispatched when the driving agent changes."""
@@ -995,8 +1025,10 @@ class bridge_hold:
     it prevents is retiring a session in the middle of its own successful
     work.
 
-    Best-effort and silent: no bridge, or a bridge that will not answer, means
-    no hold and exactly the old behaviour. It never raises, and the connect
+    It is also how Stop reaches a call in this process. So where there is a
+    bridge and no hold can be had, nobody could stop the call, and ``unheld``
+    tells the caller not to run it. With no bridge at all there is no hold and
+    nothing to wait for. It never raises, and the connect
     costs 0.151 ms per tool call measured over 300 round trips on this
     machine — small enough not to be worth a knob.
     """
@@ -1007,6 +1039,8 @@ class bridge_hold:
         self._conn: Optional[socket.socket] = None
         #: The parent said this turn was stopped: the caller must not run the tool.
         self.stopped = False
+        #: There is a bridge but no hold: the caller must not run the tool.
+        self.unheld = False
         self._tid: Optional[int] = None
         self._watcher: Optional[threading.Thread] = None
         self._state_lock = threading.Lock()
@@ -1026,6 +1060,16 @@ class bridge_hold:
         path, token = bridge_address(self._env)
         if not path:
             return self
+        for attempt in range(_HOLD_ATTEMPTS):
+            if attempt:
+                time.sleep(0.1)
+            if self._hold(path, token) or self.stopped:
+                return self
+        logger.warning("tool bridge: no hold after %d tries; the call is not run", _HOLD_ATTEMPTS)
+        self.unheld = True
+        return self
+
+    def _hold(self, path: str, token: str) -> bool:
         conn = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         conn.settimeout(self._connect_timeout)
         try:
@@ -1037,17 +1081,18 @@ class bridge_hold:
             if not reply.get("ok"):
                 raise BridgeError(str(reply.get("error") or "hold refused"))
             conn.settimeout(None)
-            self._conn = conn
             self._tid = threading.get_ident()
-            self._watcher = threading.Thread(target=self._watch, args=(conn,), name="tool-stop-watch", daemon=True)
-            self._watcher.start()
+            watcher = threading.Thread(target=self._watch, args=(conn,), name="tool-stop-watch", daemon=True)
+            watcher.start()
+            self._conn, self._watcher = conn, watcher
+            return True
         except Exception:
             logger.debug("tool bridge: could not hold the line", exc_info=True)
             try:
                 conn.close()
             except OSError:
                 pass
-        return self
+            return False
 
     def __exit__(self, *exc) -> bool:
         conn, self._conn = self._conn, None

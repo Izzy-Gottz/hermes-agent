@@ -32,6 +32,7 @@ _lock = threading.Lock()
 
 #: What a call answers when Stop reached it before it did anything.
 NOT_STARTED_STOPPED = "Stopped before it started. Nothing ran. Do not run it again unless the person asks."
+NOT_STARTED_UNREACHABLE = "Not started: the running agent could not be reached, so nothing could have stopped it. Nothing ran."
 
 # Tool-worker tid a deadline worker acts for. ``run_bounded_sync`` runs its worker under
 # ``contextvars.copy_context()``, so a guard chain moved onto that worker still honours

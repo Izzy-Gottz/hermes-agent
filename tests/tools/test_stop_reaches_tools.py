@@ -279,3 +279,83 @@ def test_a_finished_call_never_stops_the_next_one_on_its_thread(bridge):
             assert not is_interrupted()
         assert not is_interrupted()
     assert interrupt._latched_threads == set()
+
+
+# ---- a call that ignores Stop, and a call nobody could stop ----
+
+STUCK = textwrap.dedent("""
+    import signal, sys, time
+    from agent.transports.hermes_tool_bridge import bridge_hold
+    if {deaf}:
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    with bridge_hold() as hold:
+        time.sleep(60)
+""")
+
+
+@pytest.fixture
+def stuck(bridge):
+    """Start a stand-in tool server, a child of this test (which stands in for claude), whose call
+    ignores Stop. Returns it with the spec Hermes would have bound."""
+    started = []
+
+    def start(deaf=False):
+        args = ["-c", STUCK.format(deaf=deaf)]
+        env = {k: v for k, v in _child_env(bridge).items() if k != "PYTHONPATH"} | {"PYTHONPATH": str(REPO)}
+        proc = subprocess.Popen([sys.executable, *args], env=env, cwd=str(REPO))
+        started.append(proc)
+        assert _wait_for(lambda: bridge.active, 20)
+        return proc, {"command": sys.executable, "args": args, "cwd": str(REPO), "pythonpath": str(REPO)}
+    yield start
+    for proc in started:
+        if proc.poll() is None:
+            proc.kill()
+        proc.wait(timeout=10)
+
+
+@pytest.mark.parametrize("deaf", [False, True])
+def test_a_server_whose_call_ignores_stop_is_ended(bridge, stuck, deaf, monkeypatch):
+    monkeypatch.setattr("agent.transports.hermes_tool_bridge._END_SERVER_SECONDS", 1.0)
+    proc, spec = stuck(deaf)
+    bridge.bind_fix_key(os.getpid(), server=spec)
+    bridge.stop_calls()
+    assert not bridge.wait_idle(0.5) and proc.poll() is None
+    assert bridge.end_stuck_server() and not bridge.active
+    assert proc.wait(timeout=5) < 0
+
+
+@pytest.mark.parametrize("who", ["another_command", "not_below_claude", "nothing_bound"])
+def test_no_other_process_is_ever_ended(bridge, stuck, who, monkeypatch):
+    monkeypatch.setattr("agent.transports.hermes_tool_bridge._END_SERVER_SECONDS", 0.3)
+    proc, spec = stuck()
+    if who == "another_command":
+        bridge.bind_fix_key(os.getpid(), server={**spec, "args": ["-m", "something.else"]})
+    elif who == "not_below_claude":
+        other = subprocess.Popen([sys.executable, "-c", "input()"], stdin=subprocess.PIPE)
+        bridge.bind_fix_key(other.pid, server=spec)
+    bridge.stop_calls()
+    try:
+        assert not bridge.end_stuck_server()
+        assert proc.poll() is None
+    finally:
+        if who == "not_below_claude":
+            other.communicate(b"\n", timeout=10)
+
+
+def test_a_call_nobody_could_stop_is_not_run(bridge, monkeypatch):
+    from agent.transports import hermes_tool_bridge as mod
+    env, real, tries = _child_env(bridge), mod._read_hold_reply, []
+
+    def busy_once(conn):
+        tries.append(1)
+        if len(tries) == 1:
+            raise TimeoutError("the parent was busy")
+        return real(conn)
+    monkeypatch.setattr(mod, "_read_hold_reply", busy_once)
+    with mod.bridge_hold(env) as hold:  # busy is not gone
+        assert not hold.unheld and len(tries) == 2
+    with mod.bridge_hold({}) as hold:  # no bridge at all: nothing to wait for
+        assert not hold.unheld
+    bridge.close()
+    with mod.bridge_hold(env) as hold:
+        assert hold.unheld and not hold.stopped
