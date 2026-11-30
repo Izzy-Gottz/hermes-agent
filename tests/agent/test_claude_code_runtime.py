@@ -1272,8 +1272,7 @@ def test_the_delegate_heartbeat_sees_a_working_cli_child():
     """The real reader. A child that emits CLI events between ticks is never
     stale; the same child with no events IS — which is what proved this test
     can fail, and what happened on 2026-09-16."""
-    from tools.delegate_tool import _HEARTBEAT_STALE_CYCLES_IDLE
-    from tools.delegate_tool_child_run import _Heartbeat
+    from tools.delegate_tool_child_run import _HEARTBEAT_STALE_CYCLES_IDLE, _Heartbeat
 
     touched = []
     parent = SimpleNamespace(_touch_activity=lambda desc, **kw: touched.append(desc))
@@ -1406,3 +1405,21 @@ class TestBackgroundHelperPreamble:
 
         monkeypatch.setattr(recall, "turn_preamble", boom)
         assert rt._with_helper_preamble(_agent("helpers-6"), "hello", fresh=True) == "hello"
+
+
+@pytest.mark.parametrize("usage, want_input", [({"input_tokens": 7, "output_tokens": 3}, 7), (None, 0)])
+def test_a_turn_is_counted_on_the_real_storage_handle(tmp_path, usage, want_input):
+    """A real agent's store is a ``Persistence`` handle with no ``queue_token_counts``: calling that raised
+    inside a debug-only except, so nothing a Claude plan did was ever counted (the v0.23.5 merge)."""
+    from persistence.conversation.sessions import NewSession
+    from persistence_assembly import open_persistence, profile_scope
+
+    with open_persistence(profile_scope(home=tmp_path)) as store:
+        store.sessions.create(NewSession(session_id="s-usage", source="cli"))
+        agent = _agent("s-usage")
+        agent._session_db = agent.persistence = store
+        agent._session_db_created, agent.platform = True, "cli"
+        rt._record_claude_code_usage(agent, SimpleNamespace(token_usage_last=usage))
+        assert store.usage.flush_usage()
+        row = store.sessions.get("s-usage")
+    assert (row.api_call_count, row.input_tokens) == (1, want_input)

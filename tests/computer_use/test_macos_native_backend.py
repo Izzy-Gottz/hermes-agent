@@ -16,6 +16,7 @@ import sys
 
 import pytest
 
+from tests.computer_use_fakes import reset_backend
 from tools.computer_use import macos_native_backend as mnb
 from tools.computer_use.macos_native_backend import (
     MAX_LONG_SIDE,
@@ -549,8 +550,8 @@ def test_auto_backend_falls_back_to_native_without_cua_driver(monkeypatch):
 def test_explicit_env_backend_wins(monkeypatch):
     from tools.computer_use import tool
 
-    monkeypatch.setenv("HERMES_COMPUTER_USE_BACKEND", "noop")
-    assert tool._select_backend_name() == "noop"
+    monkeypatch.setenv("HERMES_COMPUTER_USE_BACKEND", "macos")
+    assert tool._select_backend_name() == "macos"
 
 
 def test_config_can_disable_the_tool(monkeypatch):
@@ -566,7 +567,7 @@ def test_zoom_and_move_dispatch(monkeypatch, fake_screencapture):
     b = _backend_with_fake_display(monkeypatch)
     calls = []
     monkeypatch.setattr(b, "_jxa", lambda script, argv=None: calls.append(list(argv or [])) or "ok")
-    tool.reset_backend_for_tests()
+    reset_backend()
     monkeypatch.setattr(tool, "_get_backend", lambda session_id="": b)
     # upstream acquires through _backend_for_call (cache-validated); hand it the same backend
     monkeypatch.setattr(tool, "_backend_for_call", lambda session_id="": __import__("contextlib").nullcontext(tool._get_backend(session_id)))
@@ -680,7 +681,7 @@ def test_force_quit_and_lock_combos_are_hard_blocked(monkeypatch):
 
     b = _backend_with_fake_display(monkeypatch)
     monkeypatch.setattr(b, "_applescript", lambda *a, **k: pytest.fail("must not reach osascript"))
-    tool.reset_backend_for_tests()
+    reset_backend()
     monkeypatch.setattr(tool, "_get_backend", lambda session_id="": b)
     # upstream acquires through _backend_for_call (cache-validated); hand it the same backend
     monkeypatch.setattr(tool, "_backend_for_call", lambda session_id="": __import__("contextlib").nullcontext(tool._get_backend(session_id)))
@@ -702,7 +703,7 @@ def test_claude_code_profile_does_not_persist_screenshots(monkeypatch):
 
 def _tool_with(monkeypatch, b):
     from tools.computer_use import tool
-    tool.reset_backend_for_tests()
+    reset_backend()
     monkeypatch.setattr(tool, "_get_backend", lambda session_id="": b)
     # upstream acquires through _backend_for_call (cache-validated); hand it the same backend
     monkeypatch.setattr(tool, "_backend_for_call", lambda session_id="": __import__("contextlib").nullcontext(tool._get_backend(session_id)))

@@ -53,6 +53,9 @@ class _FakeSession:
     def __init__(self, windows, driver_pid=69038):
         self.windows, self.driver_pid, self.calls = windows, driver_pid, []
 
+    def supports_input_value(self, tool, property_name, value):
+        return False
+
     def _has_tool(self, name):
         return name != "screenshot"
 

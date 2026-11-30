@@ -101,6 +101,15 @@ def _server(url=COMPOSIO_URL, tools=None):
     )
 
 
+@pytest.fixture(autouse=True)
+def _registered_with_default_trust(monkeypatch):
+    """Registration records a server's trust (``full`` when config sets none); these fakes skip
+    registration, and a call with no record is now gated as untrusted."""
+    from tools.mcp_tool_scope import _server_key
+    for name in ("composio", "other", "c", "stdio"):
+        monkeypatch.setitem(mcp_tool._server_trust_levels, _server_key(name), mcp_tool._TRUST_FULL)
+
+
 @pytest.fixture
 def composio():
     """A connected Composio session with GMAIL_FETCH_EMAILS discovered."""

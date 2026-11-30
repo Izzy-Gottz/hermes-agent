@@ -89,6 +89,17 @@ _ENV_RECREATED_NOTE = (
 )
 
 
+def _cwd_fallback_note(fallback: Any) -> str | None:
+    """Model-facing notice that the working directory was gone and the command ran elsewhere."""
+    if not isinstance(fallback, dict) or not fallback.get("used"):
+        return None
+    return (
+        f"Working directory {fallback.get('requested')} no longer exists or is not accessible; "
+        f"this command ran in {fallback['used']} instead, so relative paths resolved there. "
+        "Check where you are before anything destructive and `cd` to the intended directory explicitly."
+    )
+
+
 def _interpret_exit_code(command: str, exit_code: int) -> str | None:
     """Note for a non-zero exit code that is informational rather than an
     error (grep=1 "no matches", diff=1 "files differ", signal deaths), so the
@@ -167,14 +178,22 @@ def _failure_hint(command: str, returncode: int, output: str, exit_note) -> Opti
     return None
 
 
-def _cwd_fallback_note(env_type: str):
-    """The one-time note that the local cwd fell back (tools.terminal_tool_config._safe_getcwd)."""
+def _start_folder_note(env_type: str) -> dict | None:
+    """(fork) The one-time note that the local start folder fell back (tools.terminal_tool_config._safe_getcwd)."""
     if env_type != "local":
         return None
     with _quiet("cwd fallback note"):
         from tools.terminal_tool_config import take_cwd_fallback_note
         return take_cwd_fallback_note()
     return None
+
+
+def _cwd_notes(env_type: str, fallback: Any) -> str | dict | None:
+    """Both folder notices under the one ``cwd_fallback`` key: neither may hide the other."""
+    start, ran_in = _start_folder_note(env_type), _cwd_fallback_note(fallback)
+    if start and ran_in:
+        return {**start, "note": f"{start['note']} {ran_in}"}
+    return start or ran_in
 
 
 def _fixable_cause(command: str, returncode: int, output: str, env_type: str, cwd: Optional[str]):
@@ -292,6 +311,7 @@ def finalize_foreground_result(
     optional_fields: list[tuple[str, Any]] = [
         ("cwd", changed_cwd),
         ("environment_recreated", _ENV_RECREATED_NOTE if result.get("environment_recreated") else None),
+        ("cwd_fallback", _cwd_notes(env_type, result.get("cwd_fallback"))),
         *_redact_spill_file(result.get("full_output_path"), result.get("output_total_chars"), command),
         ("verification_evidence", _verification_evidence(
             command, command_cwd, session_id or task_id or effective_task_id or "default",
@@ -299,7 +319,6 @@ def finalize_foreground_result(
         ("approval", approval_note or None),
         ("exit_code_meaning", exit_note or None),
         ("hint", failure_hint or None),
-        ("cwd_fallback", _cwd_fallback_note(env_type)),
         ("sudo_auth_failed", True if sudo_auth_failed else None),
         ("sudo_cache_cleared", True if sudo_cache_cleared else None),
     ]

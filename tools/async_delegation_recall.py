@@ -50,40 +50,26 @@ def _ledger_rows(*, since: float, session_ids: Sequence[str], owner_key: str) ->
     owner_key = str(owner_key or "").strip()
     if not ids and not owner_key:
         return []
-    from tools.async_delegation import _DB_LOCK, _transaction
-    clauses, params = [], []
-    if ids:
-        marks = ",".join("?" * len(ids))
-        clauses.append(f"parent_session_id IN ({marks}) OR origin_session_id IN ({marks})")
-        params += ids + ids
-    if owner_key:
-        clauses.append("origin_session = ?")
-        params.append(owner_key)
-    sql = (f"""SELECT delegation_id, origin_session, origin_session_id, parent_session_id, state, dispatched_at,
-                      completed_at, delivery_state, delivered_via, task_json, event_json, result_json
-               FROM async_delegations WHERE ({' OR '.join(clauses)})
-                 AND COALESCE(completed_at, dispatched_at) >= ?
-               ORDER BY dispatched_at DESC LIMIT {_MAX_ROWS}""")
-    with _DB_LOCK, _transaction() as conn:
-        rows = conn.execute(sql, (*params, since)).fetchall()
-    keys = ("delegation_id", "origin_session", "origin_session_id", "parent_session_id", "state", "dispatched_at",
-            "completed_at", "delivery_state", "delivered_via", "task_json", "event_json", "result_json")
+    from tools.async_delegation import _DB_LOCK, _ledger, _ledger_exists, require_ledger_owner
+    require_ledger_owner()
+    if not _ledger_exists():
+        return []
+    with _DB_LOCK, _ledger() as store:
+        rows = store.coordination.list_recent_delegations(
+            since=since, session_ids=ids, origin_session=owner_key, limit=_MAX_ROWS)
     out = []
     for row in rows:
-        rec = dict(zip(keys, row))
+        rec = {"delegation_id": row.delegation_id, "origin_session": row.origin_session,
+               "origin_session_id": row.origin_session_id, "parent_session_id": row.parent_session_id,
+               "state": row.state, "dispatched_at": row.dispatched_at, "completed_at": row.completed_at,
+               "delivery_state": row.delivery_state.value, "delivered_via": row.delivered_via,
+               "task": row.task, "event": row.event, "result": row.result}
         in_this = bool(ids) and (rec["parent_session_id"] in ids or rec["origin_session_id"] in ids)
         if not in_this and not (owner_key and rec["origin_session"] == owner_key):
             continue
         rec["this_conversation"] = in_this
         out.append(rec)
     return out
-
-
-def _loads(raw: Optional[str]) -> Any:
-    try:
-        return json.loads(raw) if raw else None
-    except Exception:
-        return None
 
 
 def _clip(text: Any, cap: int) -> str:
@@ -98,8 +84,8 @@ def _when(ts: Optional[float]) -> Optional[str]:
 
 
 def _goals(rec: Dict[str, Any]) -> List[str]:
-    task = _loads(rec.get("task_json")) or {}
-    event = _loads(rec.get("event_json")) or {}
+    task = rec.get("task") or {}
+    event = rec.get("event") or {}
     goals = task.get("goals") or event.get("goals")
     if isinstance(goals, list) and goals:
         return [str(g) for g in goals]
@@ -108,7 +94,7 @@ def _goals(rec: Dict[str, Any]) -> List[str]:
 
 
 def _results(rec: Dict[str, Any]) -> List[Dict[str, Any]]:
-    result = _loads(rec.get("result_json")) or {}
+    result = rec.get("result") or {}
     if isinstance(result.get("results"), list):
         return [r for r in result["results"] if isinstance(r, dict)]
     return [result] if result else []
@@ -198,7 +184,7 @@ def result_view(delegation_id: str, session_ids: Sequence[str], owner_key: str) 
 
 
 def _completion_text(rec: Dict[str, Any]) -> str:
-    event = _loads(rec.get("event_json"))
+    event = rec.get("event")
     if not isinstance(event, dict):
         return ""
     try:
@@ -230,7 +216,7 @@ def _other_conversation_line(rows: List[Dict[str, Any]]) -> str:
     items = []
     for rec in rows:
         goals = _goals(rec)
-        task = _loads(rec.get("task_json")) or {}
+        task = rec.get("task") or {}
         title = _clip(task.get("goal") or (goals[0] if goals else "a background task"), _GOAL_CAP)
         if rec.get("state") in _LIVE:
             items.append(f"{title} — still running (started {_when(rec.get('dispatched_at'))})")

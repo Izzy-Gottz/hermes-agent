@@ -18,7 +18,7 @@ STAGE2_HOOK = Path(__file__).resolve().parents[2] / "docker" / "stage2-hook.sh"
 def _block() -> str:
     text = STAGE2_HOOK.read_text()
     start = text.index("# --- Refresh the dependency generation for this image ---")
-    end = text.index("# auth.json: bootstrap from env on first boot only.", start)
+    end = text.index("# --- Ensure default catalog plugins are installed", start)
     return text[start:end]
 
 

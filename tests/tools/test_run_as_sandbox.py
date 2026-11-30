@@ -165,7 +165,8 @@ def test_the_claude_code_token_hermes_lets_through_never_reaches_the_sandbox(tmp
     token = "sk-ant-oat01-" + "q" * 40
     creds = {"CLAUDE_CODE_OAUTH_TOKEN": token, "MOE_MACHINE_SECRET": "m" * 40,
              "ANTHROPIC_API_KEY": "a" * 40, "COMPOSIO_API_KEY": "ak_" + "c" * 40}
-    monkeypatch.setattr(local.os, "environ", {**creds, "PATH": "/usr/bin"})
+    monkeypatch.setattr(local.os, "environ", {**creds, "PATH": "/usr/bin",
+                                              "HERMES_HOME": local.os.environ["HERMES_HOME"]})
     # Control: the plain run env Hermes builds DOES carry the token (so this test can fail).
     assert local._make_run_env({}).get("CLAUDE_CODE_OAUTH_TOKEN") == token
     seen = {}
@@ -469,3 +470,15 @@ def test_a_missing_kept_profile_is_not_made_by_the_gateway_under_a_browser_uid(t
     kept = tmp_path / "kept"
     cdp, err = rp._launch_kept(str(kept))
     assert cdp is None and "host must create it" in err and not kept.exists()
+
+
+def test_a_long_lived_process_is_refused_not_run_as_the_gateway(monkeypatch):
+    """v0.23.5's long-lived process API spawns on the host as the gateway's uid; the sandbox must not inherit it."""
+    from tools.environments import local
+    env = local.SandboxedLocalEnvironment.__new__(local.SandboxedLocalEnvironment)
+    env.env, env.cwd = {}, "/"
+    spawned = []
+    monkeypatch.setattr(local.subprocess, "Popen", lambda *a, **k: spawned.append(a))
+    with pytest.raises(NotImplementedError, match="run_as_user"):
+        env._spawn_long_lived(["/bin/sh", "-c", "id"], None)
+    assert spawned == []

@@ -105,7 +105,6 @@ def _clean_registries():
     was_multiplex = secret_scope.is_multiplex_active()
     saved_tools = dict(registry._tools)
     saved_scoped = {k: dict(v) for k, v in registry._scoped_tools.items()}
-    saved_checks = dict(registry._toolset_checks)
     saved_aliases = dict(registry._toolset_aliases)
     saved_scoped_aliases = {
         k: dict(v) for k, v in registry._scoped_toolset_aliases.items()
@@ -126,8 +125,6 @@ def _clean_registries():
         registry._tools.update(saved_tools)
         registry._scoped_tools.clear()
         registry._scoped_tools.update(saved_scoped)
-        registry._toolset_checks.clear()
-        registry._toolset_checks.update(saved_checks)
         registry._toolset_aliases.clear()
         registry._toolset_aliases.update(saved_aliases)
         registry._scoped_toolset_aliases.clear()
@@ -597,42 +594,9 @@ def test_toolset_membership_memo_does_not_serve_another_profile(homes):
 
 
 @_SUPERSEDED
-def test_scoped_teardown_never_pops_a_global_toolset_check(homes):
-    """``deregister(scope=...)`` must not mutate ``_toolset_checks``.
-
-    That map is process-global and NOT partitioned, and ``register`` already
-    refuses to write to it from a scoped registration
-    (``if scope is None and check_fn ...``). Deregistration had no matching
-    gate, so a scoped teardown could remove a check only a global
-    registration could have created.
-
-    Stated honestly: no realistic single-process sequence reaches that today,
-    because a scoped registration never creates the entry in the first place
-    and a surviving global tool keeps ``toolset_still_exists`` true. This
-    asserts the gate itself rather than pretending to reproduce a live bug —
-    the asymmetry is the defect, and it is the kind that only bites once
-    something else changes.
-    """
-    home_a, _ = homes
-    secret_scope.set_multiplex_active(True)
-
-    sentinel = lambda: True
-    registry._toolset_checks["mcp-github"] = sentinel
-
-    with _profile(home_a):
-        server = _FakeServer(
-            "github", mcp._mcp_profile_key(), [_tool("list_repos", "A's repositories.")]
-        )
-        _register(server)
-
-    server._deregister_tools()
-
-    assert registry._toolset_checks.get("mcp-github") is sentinel
-
-
-@_SUPERSEDED
-def test_global_teardown_still_drops_its_toolset_check(homes):
-    """And the gate must not break the unscoped path it wraps."""
+def test_global_teardown_drops_its_alias(homes):
+    """The unscoped path still cleans up. (Upstream removed ``_toolset_checks``, the process-global map
+    these two tests guarded, so only the alias is left to check.)"""
     home_a, _ = homes
     secret_scope.set_multiplex_active(False)
 
@@ -641,9 +605,7 @@ def test_global_teardown_still_drops_its_toolset_check(homes):
             "github", mcp._mcp_profile_key(), [_tool("list_repos", "Repos.")]
         )
         _register(server)
-        assert "mcp-github" in registry._toolset_checks
         server._deregister_tools()
-        assert "mcp-github" not in registry._toolset_checks
         assert registry.get_toolset_alias_target("github") is None
 
 

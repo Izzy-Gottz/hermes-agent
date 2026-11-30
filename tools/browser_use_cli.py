@@ -27,8 +27,9 @@ from hermes_cli.process_identity import (
     own_process_groups, register_child, release_process_group_once_empty, spawn_env, spawned_by_this_process)
 from hermes_constants import get_hermes_home, hermes_home_key
 from tools import browser_exec_health as exec_health
-from tools.browser_harness_dirs import (daemon_env, daemon_identity, fit_default_socket_dir, harness_pid_file,
-                                        namespace_harness_dirs)
+from tools.browser_harness_dirs import (
+    daemon_env, daemon_identity, harness_current_target, harness_pid_file, namespace_harness_dirs)
+from tools.browser_lightpanda import merge_sane_path
 from utils import is_truthy_value
 
 logger = logging.getLogger(__name__)
@@ -88,7 +89,8 @@ def _hermes_ensure_own_tab():
     except Exception:
         pass  # best-effort: worst case is pre-fix behavior
     try:
-        open(_marker, "w").close()
+        # Shared temp root + predictable name: never truncate through a planted symlink.
+        _os.close(_os.open(_marker, _os.O_WRONLY | _os.O_CREAT | getattr(_os, "O_NOFOLLOW", 0), 0o600))
     except OSError:
         pass
 _hermes_ensure_own_tab()
@@ -105,8 +107,6 @@ _TASK_ID_SAFE_RE = re.compile(r"[^A-Za-z0-9._-]+")  # filesystem-safe task ids
 _IMAGE_PATH_RE = re.compile(r"((?:[A-Za-z]:[\\/]|/)[^\s\"']+?\.(?:png|jpe?g|webp))", re.IGNORECASE)
 # http(s) URL literals in exec code, checked against the browser URL policy
 _URL_RE = re.compile(r"https?://[^\s'\"\\)]+", re.IGNORECASE)
-_FHS_BIN_DIRS = ("/opt/homebrew/bin", "/opt/homebrew/sbin", "/usr/local/sbin", "/usr/local/bin", "/usr/sbin",
-                 "/usr/bin", "/sbin", "/bin")
 
 
 def _quiet(fn: Callable[[], Any], default: Any, log_prefix: str = "") -> Any:
@@ -253,24 +253,15 @@ def _base_subprocess_env() -> dict:
         env["PYTHONPATH"] = site_dir
     else:
         env.pop("PYTHONPATH", None)
-    env["PATH"] = _floor_subprocess_path(env.get("PATH", ""))
+    # Profile workers can inherit a version-manager-only PATH; the CLI's shell helpers need /usr/bin.
+    env["PATH"] = merge_sane_path(env.get("PATH", ""))
     env.setdefault("ANONYMIZED_TELEMETRY", "false")
-    namespace_harness_dirs(env, _served_profile_tag())  # a served profile's own harness runtime/tmp dirs
+    # The harness reuses any live daemon of a BU_NAME in its runtime dir, and that dir is per OS user:
+    # every profile (served, CLI, cron) gets its own, or one drives another's attached browser (#149829).
+    namespace_harness_dirs(env, hermes_home_key())
     # A daemon the CLI starts inherits this tag; _own_harness_daemon owns only one that names us.
     env.update(spawn_env("browser-harness-daemon"))
     return env
-
-
-def _floor_subprocess_path(path: str) -> str:
-    """Keep system commands reachable from profile workers with a minimal PATH.
-
-    Browser subprocesses may launch shell helpers; version-manager-only paths
-    omit /usr/bin. Reuse the shared browser PATH floor on POSIX.
-    """
-    if os.name == "nt":
-        return path
-    parts = [p for p in (path or "").split(os.pathsep) if p]
-    return os.pathsep.join(parts + [d for d in _FHS_BIN_DIRS if d not in set(parts) and os.path.isdir(d)])
 
 
 def _read_browser_cfg() -> dict:
@@ -653,6 +644,17 @@ def _attach_vault_supervisor(env: dict, task_id: Optional[str]) -> None:
             sup.dialog_policy = policy  # a supervisor started earlier keeps running: correct it in place
     except Exception as exc:
         logger.debug("browser_exec: CDP supervisor attach failed (non-fatal): %s", exc)
+
+
+def _record_driven_tab(env: dict, task_id: Optional[str]) -> None:
+    """Tell the task's vault supervisor which tab this exec's daemon drives, so a later
+    ``browser_vault`` fill lands in that tab rather than the first one on the origin."""
+    if not (env.get("BU_CDP_WS") or env.get("BU_CDP_URL")):
+        return
+    from tools.browser_supervisor import SUPERVISOR_REGISTRY
+    supervisor = SUPERVISOR_REGISTRY.get(task_id or "default")
+    if supervisor is not None:
+        supervisor.set_driven_target(harness_current_target(env))
 
 
 def _route_backend(env: dict, session: str, task_id: Optional[str], local: bool,
@@ -1117,6 +1119,13 @@ def _own_failure_hint(where: str, browser_cfg: dict, bridge: Optional[dict], pre
     return {}
 
 
+def _no_code_error(code: str) -> Optional[str]:
+    if not code or not code.strip():
+        return ("No code provided. Pass Python that uses the pre-imported helpers, e.g. "
+                "new_tab(\"https://example.com\") then print(page_info()).")
+    return None
+
+
 def browser_exec(code: str, session: str = "", timeout_s: int = _DEFAULT_TIMEOUT_S,
                  task_id: Optional[str] = None, local: bool = False, where: str = "",
                  allow_signed_out: bool = False):
@@ -1128,9 +1137,11 @@ def browser_exec(code: str, session: str = "", timeout_s: int = _DEFAULT_TIMEOUT
     ``where`` picks the lane (tools.browser_chrome_extension): "own" = Hermes' own browser
     (default), "chrome" = Moe's tab group in the owner's real Chrome via the Memoe extension."""
     from agent.redact import redact_sensitive_text
+    from tools.hosted_tool_policy import hosted_tool_refusal
     from tools.registry import tool_error, tool_result
-    if not code or not code.strip():
-        return tool_error("No code provided. Pass Python that uses the pre-imported helpers, e.g. new_tab(\"https://example.com\") then print(page_info()).")
+    # A direct (non-dispatch) entry meets the same allowlist, before any setup.
+    if refusal := hosted_tool_refusal("browser_exec") or _no_code_error(code):
+        return tool_error(refusal)
 
     # The verdict is carried into the route, never re-derived: the predicate resolves DNS, so a second
     # evaluation could relax the floor and still pick the cloud for a rebinding host.
@@ -1211,7 +1222,6 @@ def browser_exec(code: str, session: str = "", timeout_s: int = _DEFAULT_TIMEOUT
         local_engine = env.pop(_BOT_DESKTOP_BROWSER_SENTINEL, None)
         bot_desktop_browser = bool(local_engine)
         _exec_local_engine.set(local_engine)  # only local browsers carry the sentinel
-    fit_default_socket_dir(env)  # BU_NAME is final: a deep HOME's socket would overflow sun_path
     chrome_lane.record_lane(task_id, session, lane)
 
     # SHARED browser (/browser connect CDP override): pin each named session to its own tab (see
@@ -1266,6 +1276,11 @@ def browser_exec(code: str, session: str = "", timeout_s: int = _DEFAULT_TIMEOUT
             return {"error_result": tool_error(f"Failed to launch browser-use CLI: {e}")}
         finally:
             owning.cancel(wait=5)  # an in-flight check finishes before the post-call one runs
+            if lane == chrome_lane.LANE_OWN:
+                # Only a call that ran: the supervisor is this call's browser's. Never the Chrome lane's
+                # tab: it carries BU_CDP_WS too, and its target id would replace the pin that keeps a
+                # browser_vault fill in the tab Moe's own browser is driving.
+                _record_driven_tab(env, task_id)
 
     if bot_desktop_browser:
         from tools.browser_session import run_fenced
@@ -1362,7 +1377,7 @@ def browser_exec(code: str, session: str = "", timeout_s: int = _DEFAULT_TIMEOUT
 
 _HEADER_BASE = (
     "Drive a real browser for JS pages, logins, forms and clicks (Browser Use CLI). `code` runs as full "
-    "Python (stdlib available) with pre-imported browser helpers; stdout comes back in the result. Start `code` with a one-line "
+    "Python (stdlib available); print(...) any data you need back. Start `code` with a one-line "
     "comment describing the step for the user in plain language, max 60 chars "
     "(e.g. `# Searching Amazon for paper towels`) — the UI shows it as the step label.\n\n"
     "STATE: the browser session and workspace persist across calls; Python variables do NOT (fresh "
@@ -1371,8 +1386,8 @@ _HEADER_BASE = (
     "('all N products / every entry'), append each batch to a JSON/CSV file in the workspace, then read it "
     "back and aggregate in code — dedupe/count/sort with Python, not in your head — and verify the "
     "collected count against what was asked before answering.\n\n"
-    "Batch each sub-procedure (navigate, wait, extract, act) into one call — do not spend a call per "
-    "action — but for long extractions prefer several medium calls that append to workspace files over "
+    "Batch each sub-procedure (navigate, wait, extract, act) into one call, but for long extractions "
+    "prefer several medium calls that append to workspace files over "
     "one giant call, so progress survives timeouts."
 )
 
@@ -1505,10 +1520,10 @@ BROWSER_EXEC_SCHEMA = {
     "parameters": {
         "type": "object",
         "properties": {
-            "code": {"type": "string", "description": "Python code to execute using the pre-imported browser helpers. Use print(...) for any data you need back."},
+            "code": {"type": "string", "description": "Python using the pre-imported browser helpers."},
             "session": {"type": "string", "description": "Named isolated browser session — its own daemon and (on cloud backends) own browser, so concurrent tasks don't share tabs. Reuse the same name on every related call; omit for the shared default session."},
             "timeout_s": {"type": "integer", "default": _DEFAULT_TIMEOUT_S,
-                          "description": f"Max seconds to wait for the code to finish (default {_DEFAULT_TIMEOUT_S}, max {_MAX_TIMEOUT_S})."},
+                          "description": f"Max seconds to wait for the code to finish (max {_MAX_TIMEOUT_S})."},
             # ALWAYS present, whatever browser.chrome_extension.enabled says. The schema is baked into a cached
             # agent (and into the claude-code child's MCP tool list) when the session starts, and nothing
             # rebuilds it when the person connects the extension mid-session; a parameter that appeared only
@@ -1558,4 +1573,5 @@ registry.register(
     check_fn=browser_exec_available,
     dynamic_schema_overrides=_dynamic_schema_overrides,
     emoji="🌐",
+    compat_args=("local",),  # advertised only when a local browser is on offer
 )

@@ -56,6 +56,13 @@ def _contract(out):
 
 # ── tcc_files ────────────────────────────────────────────────────────────────
 
+@pytest.fixture(autouse=True)
+def _own_session_cwd(monkeypatch):
+    """Tests here run the real terminal tool, which records its folder for the default session."""
+    import tools.terminal_tool as terminal_tool
+    monkeypatch.setattr(terminal_tool, "_session_cwd", {})
+
+
 @pytest.fixture
 def home(tmp_path, monkeypatch):
     """A fake $HOME with the protected folders, and switches that make macOS refuse exactly the way it

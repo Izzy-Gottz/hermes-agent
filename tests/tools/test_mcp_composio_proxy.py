@@ -327,6 +327,15 @@ def _composio_session(server):
 
 
 @pytest.fixture(autouse=True)
+def _registered_with_default_trust(monkeypatch):
+    """Registration records a server's trust (``full`` when config sets none); these fakes skip
+    registration, and a call with no record is now gated as untrusted."""
+    from tools.mcp_tool_scope import _server_key
+    for name in ("composio", "other", "c", "stdio"):
+        monkeypatch.setitem(mcp_tool._server_trust_levels, _server_key(name), mcp_tool._TRUST_FULL)
+
+
+@pytest.fixture(autouse=True)
 def _no_real_composio(tmp_path, monkeypatch):
     """No test reaches the network or the real HERMES_HOME. By default the
     accounts cannot be read, which is the behaviour the tests above pin."""
@@ -434,6 +443,37 @@ class TestAccountChoice:
         _call(s, "GMAIL_SEND_EMAIL", {"account": "yisrael@claimoe.ai"})
         _, args = _sent(s)
         assert args["tools"][0]["account"] == "yisrael@claimoe.ai"
+
+
+class TestLookupBeforeAdmission:
+    def test_accounts_are_resolved_before_admission_and_under_the_lock(self, monkeypatch):
+        """v0.23.5 admits overlapping calls: nothing may await between admission and the read-only check,
+        so the account lookup (which awaits) has to be over by then."""
+        import contextlib
+        order, server = [], _augment(_server())
+        real_scope = mcp_tool_handlers._tool_call_scope
+
+        async def resolve(srv, name, args):
+            order.append(("resolve", srv._rpc_lock.locked()))
+            await asyncio.sleep(0)
+            order.append("resolved")
+            return args
+
+        @contextlib.asynccontextmanager
+        async def scope(*a):
+            async with real_scope(*a):
+                order.append("admitted")
+                yield
+
+        async def send(*a, **kw):
+            order.append("sent")
+            return _Result('{"successful":true}')
+
+        monkeypatch.setattr(proxy, "resolve_accounts", resolve)
+        monkeypatch.setattr(mcp_tool_handlers, "_tool_call_scope", scope)
+        server.session.call_tool.side_effect = send
+        _call(server, "GMAIL_SEND_EMAIL", {"recipient_email": "a@b.test", "account": "me@x.test"})
+        assert order == [("resolve", True), "resolved", "admitted", "sent"]
 
 
 class TestPinnedWhenConnected:

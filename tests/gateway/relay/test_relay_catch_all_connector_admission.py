@@ -78,7 +78,7 @@ async def _deliver(tmp_path, monkeypatch, *, hello_platform, gateway_id, secret,
             return turns, acked()
         finally:
             await adapter.disconnect()
-            authority.db.close()
+            authority.persistence.close()
 
 
 TELEGRAM_DM = {'platform': 'telegram', 'chat_id': '8975409107', 'chat_type': 'dm', 'user_id': None}

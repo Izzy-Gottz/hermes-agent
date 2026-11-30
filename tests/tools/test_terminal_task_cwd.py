@@ -123,6 +123,7 @@ def test_background_command_prefers_recorded_session_cwd_over_init_time_cwd(monk
 
     class FakeEnv:
         env = {}
+        uses_host_filesystem = True  # (fork) as the real local backend declares
         cwd = "/workspace/live"
 
     class FakeRegistry:
@@ -176,6 +177,7 @@ def test_host_local_background_command_bypasses_configured_backend(tmp_path, mon
 
     class FakeEnv:
         env = {}
+        uses_host_filesystem = True  # (fork) as the real local backend declares
         cwd = str(tmp_path)
 
     class FakeRegistry:

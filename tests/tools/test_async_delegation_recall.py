@@ -61,10 +61,9 @@ def _hand_to_plugin(delegation_id):
 
 def _state(delegation_id):
     row = ad.get_durable_delegation(delegation_id)
-    with ad._DB_LOCK, ad._transaction() as conn:
-        via = conn.execute("SELECT delivered_via FROM async_delegations WHERE delegation_id=?",
-                           (delegation_id,)).fetchone()[0]
-    return row["delivery_state"], via
+    with ad._DB_LOCK, ad._ledger() as store:
+        recent = store.coordination.list_recent_delegations(since=0, session_ids=[SESSION, OTHER], origin_session=OWNER)
+    return row["delivery_state"], next(r.delivered_via for r in recent if r.delegation_id == delegation_id)
 
 
 # ── 1. durable fallback ─────────────────────────────────────────────────────
@@ -135,7 +134,7 @@ async def test_gateway_settles_a_plugin_taken_completion_as_plugin(monkeypatch):
     monkeypatch.setattr(plugins, "has_hook", lambda name: name == "deliver_detached_completion")
     monkeypatch.setattr(plugins, "invoke_hook", lambda name, **kw: [True])
     runner = GatewayRunner(GatewayConfig())
-    runner.adapters = {Platform.API_SERVER: SimpleNamespace(supports_async_delivery=False, _ensure_session_db=lambda: object())}
+    runner.adapters = {Platform.API_SERVER: SimpleNamespace(supports_async_delivery=False, _ensure_store=lambda: object())}
     assert await runner._deliver_completion_notification("[ASYNC DELEGATION COMPLETE — deleg_g]", evt) is True
     persist.assert_not_awaited()
     assert _state("deleg_g") == ("plugin", "plugin")
@@ -226,3 +225,50 @@ class TestFreshConversationLine:
     def test_nothing_without_an_owner_or_rows(self):
         assert recall.turn_preamble([OTHER], "", "hi", fresh=True) == ""
         assert recall.turn_preamble([OTHER], OWNER, "hi", fresh=True) == ""
+
+
+# ── 4. the column, on a new store and on one from before it ─────────────────
+
+
+@pytest.mark.parametrize("upgraded", [False, True], ids=["new", "upgraded"])
+def test_the_hand_off_is_recorded_on_new_and_upgraded_stores(upgraded, tmp_path):
+    import sqlite3
+    from contextlib import closing
+
+    from persistence_assembly import open_persistence, profile_scope
+    from tests.fixtures.storage_seed import seed_session
+
+    home = tmp_path / "profile"
+    home.mkdir()
+    path = home / "state.db"
+    with open_persistence(profile_scope(home=home)) as store:
+        seed_session(store, "kept", "cli")  # the file exists from its first write
+    with closing(sqlite3.connect(path)) as conn:
+        conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+
+    def columns():
+        with closing(sqlite3.connect(path)) as conn:
+            return {row[1] for row in conn.execute("PRAGMA table_info(async_delegations)")}
+    assert "delivered_via" in columns()
+    if upgraded:
+        with closing(sqlite3.connect(path)) as conn:
+            conn.execute("ALTER TABLE async_delegations DROP COLUMN delivered_via")
+            conn.execute("INSERT INTO async_delegations (delegation_id, origin_session, state, dispatched_at, updated_at,"
+                         " delivery_state, delivery_attempts) VALUES ('old', 'moe', 'completed', 1, 1, 'pending', 0)")
+            conn.execute("UPDATE schema_version SET version = version - 1")
+            conn.commit()
+        assert "delivered_via" not in columns()
+    with open_persistence(profile_scope(home=home)) as store:
+        coord = store.coordination
+        if not upgraded:
+            from persistence.authority.coordination import DelegationId, OwnerStamp
+            coord.record_delegation_dispatch(
+                delegation_id=DelegationId("old"), origin_session="moe", origin_ui_session_id="", parent_session_id=None,
+                dispatched_at=1.0, owner=OwnerStamp(pid=1, started_at=1), task={}, origin_session_id="")
+            coord.record_delegation_completion(delegation_id=DelegationId("old"), state="completed", completed_at=1.0,
+                                               event={}, result={})
+        assert coord.claim_delivery(delegation_id="old", claim_id="c")
+        assert coord.hand_delivery_to_plugin(delegation_id="old", claim_id="c")
+        (row,) = coord.list_recent_delegations(since=0, origin_session="moe")
+        assert (row.delivery_state, row.delivered_via) == ("plugin", "plugin")
+    assert "delivered_via" in columns()

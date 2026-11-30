@@ -36,7 +36,7 @@ import pytest
 
 from tools.computer_use.backend import ActionResult
 from tools.computer_use.cua_backend import _apply_driver_status
-from tools.computer_use.schema import get_computer_use_schema
+from tools.computer_use.schema import COMPUTER_USE_SCHEMA
 from tools.computer_use.stall import call_fingerprint
 from tools.computer_use.tool import (
     _DESTRUCTIVE_ACTIONS,
@@ -304,7 +304,7 @@ def test_different_predicates_are_different_calls():
 # ------------------------------------------------------------------ schema
 
 def test_both_are_offered_to_the_model_and_explained():
-    schema = get_computer_use_schema()
+    schema = COMPUTER_USE_SCHEMA
     props = schema["parameters"]["properties"]
     assert {"invoke_menu", "verify_state"} <= set(props["action"]["enum"])
     desc = schema["description"]
@@ -319,7 +319,7 @@ def test_both_are_offered_to_the_model_and_explained():
 def test_the_schema_is_honest_about_window_exists_false():
     """True for element predicates, false for window ones — and the window
     form is the natural way to check that a window closed."""
-    desc = get_computer_use_schema()["parameters"]["properties"]["expect"]["description"]
+    desc = COMPUTER_USE_SCHEMA["parameters"]["properties"]["expect"]["description"]
     assert "WINDOW predicate it is accepted" in desc
 
 

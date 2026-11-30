@@ -20,7 +20,7 @@ import sys
 import pytest
 
 from tools.computer_use import tool as t
-from tools.computer_use.schema import get_computer_use_schema
+from tools.computer_use.schema import COMPUTER_USE_SCHEMA
 from tools.computer_use.tool import _MAX_STEPS, _step_failed, handle_computer_use
 
 
@@ -181,7 +181,7 @@ def test_a_capture_inside_a_batch_keeps_its_summary_and_drops_the_image():
 # ------------------------------------------------------------------ schema
 
 def test_steps_is_offered_and_explained():
-    schema = get_computer_use_schema()
+    schema = COMPUTER_USE_SCHEMA
     props = schema["parameters"]["properties"]
     assert "steps" in props["action"]["enum"]
     assert props["steps"]["maxItems"] == _MAX_STEPS

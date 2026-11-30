@@ -310,6 +310,28 @@ def test_where_chrome_points_the_harness_at_the_bridge_and_nowhere_else(tmp_path
     assert "_hermes_ensure_own_tab" not in cli["code"]    # the relay's dedicated tab replaces the preamble
 
 
+@pytest.mark.parametrize("where, recorded", [("chrome", []), ("own", ["T-1"])])
+def test_only_moes_own_browser_moves_the_vaults_driven_tab(where, recorded, tmp_path, cli, monkeypatch):
+    """The Chrome lane carries BU_CDP_WS too; recording its tab would re-point a later browser_vault fill."""
+    from tools import browser_supervisor
+    _write_bridge(tmp_path)
+    seen = []
+
+    class Sup:
+        def set_driven_target(self, target):
+            seen.append(target)
+
+    def route(env, *a, **kw):
+        env["BU_CDP_WS"] = "ws://127.0.0.1:1/devtools/browser/own"
+
+    monkeypatch.setattr(bu, "_route_backend", route)
+    monkeypatch.setattr(browser_supervisor, "SUPERVISOR_REGISTRY", type("R", (), {"get": lambda self, t: Sup()})())
+    monkeypatch.setattr(bu, "harness_current_target", lambda env: "T-1")
+    assert json.loads(bu.browser_exec("print(1)", task_id="t", where=where))["lane"] == where
+    assert cli["env"]["BU_CDP_WS"]
+    assert seen == recorded
+
+
 def test_where_chrome_without_the_extension_fails_closed_with_a_fix_code(cli):
     out = json.loads(bu.browser_exec('print(page_info())', task_id="t", where="chrome"))
     assert out["code"] == "browser_extension_missing" and out["owner"] == "app" and out["pane"] is None

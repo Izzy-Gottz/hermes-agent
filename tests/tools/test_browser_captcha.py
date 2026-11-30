@@ -838,7 +838,7 @@ def test_engine_hands_the_exact_tab_to_a_person_at_the_mac_and_tells_the_model_t
     person. Now the engine shows the page itself and the model is told to wait for "done"."""
     cli["cfg"] = {"chrome_extension": {"enabled": True}}
     from tools import browser_chrome_extension as lane
-    monkeypatch.setattr(lane, "read_bridge", lambda hermes_home=None: {"ws_url": "ws://127.0.0.1:1/devtools/browser/x"})
+    monkeypatch.setattr(lane, "read_bridge", lambda hermes_home=None, **kw: {"ws_url": "ws://127.0.0.1:1/devtools/browser/x"})
     monkeypatch.setattr(lane, "remember_blocking_host", lambda host, **kw: None)
     out = _exec(MR_CODE)
     assert engine_handoff["calls"] == [{"reason": "complete the hcaptcha check on forums.macrumors.com",
@@ -929,7 +929,7 @@ def test_hook_hard_stop_replaces_the_try_it_in_chrome_hint(cli, canned, monkeypa
     cli["stdout"] = PH_WALL
     cli["cfg"] = {"chrome_extension": {"enabled": True}}
     from tools import browser_chrome_extension as lane
-    monkeypatch.setattr(lane, "read_bridge", lambda hermes_home=None: {"ws_url": "ws://127.0.0.1:1/devtools/browser/x"})
+    monkeypatch.setattr(lane, "read_bridge", lambda hermes_home=None, **kw: {"ws_url": "ws://127.0.0.1:1/devtools/browser/x"})
     monkeypatch.setattr(lane, "turn_presence", lambda: {"live": True, "why": ""})
     monkeypatch.setattr(lane, "remember_blocking_host", lambda host, **kw: None)
     canned["challenge"] = bc.classify(ts(host="www.ticketmaster.com"))

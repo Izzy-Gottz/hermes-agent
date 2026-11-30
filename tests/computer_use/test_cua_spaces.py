@@ -235,9 +235,9 @@ def test_diagnosis_failure_cannot_mask_the_original_error():
 
 
 def test_schema_tells_the_model_about_on_current_space():
-    from tools.computer_use.schema import get_computer_use_schema
+    from tools.computer_use.schema import COMPUTER_USE_SCHEMA
 
-    desc = get_computer_use_schema()["description"]
+    desc = COMPUTER_USE_SCHEMA["description"]
     assert "on_current_space" in desc
     assert "other macOS Spaces" in desc
     # must not repeat the false claim that off-Space windows cannot be read

@@ -22,6 +22,8 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
+const TOKEN = 'bridge-nosqlite-test-token'; // the bridge refuses to serve without one
+
 const here = path.dirname(fileURLToPath(import.meta.url));
 const dir = mkdtempSync(path.join(tmpdir(), 'wa-nosqlite-'));
 
@@ -46,7 +48,8 @@ export async function resolve(specifier, context, next) {
     err.code = 'ERR_UNKNOWN_BUILTIN_MODULE';
     throw err;
   }
-  if (stub && specifier === '@whiskeysockets/baileys') return { url: stub, shortCircuit: true };
+  // Only bridge.js's own import: passkey_crypto.js needs the real library's crypto.
+  if (stub && specifier === '@whiskeysockets/baileys' && context.parentURL?.endsWith('/bridge.js')) return { url: stub, shortCircuit: true };
   return next(specifier, context);
 }
 `);
@@ -88,7 +91,7 @@ try {
     const child = spawn(process.execPath, ['--no-warnings', '--import', register(true), path.join(here, 'bridge.js'),
       '--port', String(port), '--session', path.join(dir, 'session')], {
       cwd: here,
-      env: { ...process.env, WHATSAPP_HISTORY_DB: path.join(dir, 'store', 'messages.db'), WHATSAPP_SYNC_FULL_HISTORY: 'true', WHATSAPP_MODE: 'self-chat' },
+      env: { ...process.env, HERMES_WHATSAPP_BRIDGE_TOKEN: TOKEN, WHATSAPP_HISTORY_DB: path.join(dir, 'store', 'messages.db'), WHATSAPP_SYNC_FULL_HISTORY: 'true', WHATSAPP_MODE: 'self-chat' },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     let out = '';
@@ -99,7 +102,7 @@ try {
       for (let i = 0; i < 100 && health === null && child.exitCode === null; i += 1) {
         await new Promise((r) => setTimeout(r, 100));
         try {
-          const r = await fetch(`http://127.0.0.1:${port}/health`);
+          const r = await fetch(`http://127.0.0.1:${port}/health`, { headers: { authorization: `Bearer ${TOKEN}` } });
           health = await r.json();
         } catch { /* not up yet */ }
       }

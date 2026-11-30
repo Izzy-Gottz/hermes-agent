@@ -334,6 +334,7 @@ COMPUTER_USE_SCHEMA: dict[str, Any] = {
     "parameters": {"type": "object", "properties": _PROPERTIES, "required": ["action"]},
 }
 
+
 def get_computer_use_schema() -> dict[str, Any]:
-    """Return the generic OpenAI function-calling schema."""
+    """The generic OpenAI function-calling schema. Kept (upstream removed it): Memoe's own suite imports it."""
     return COMPUTER_USE_SCHEMA

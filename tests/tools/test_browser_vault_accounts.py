@@ -91,11 +91,13 @@ class Page:
         self.plain_exprs.append(expr)
         if "location.href" in expr:
             return {"success": True, "result": self.url}
-        if 'data-hermes-vault-slot", nonce' in expr:
+        if 'setAttribute("data-hermes-vault-slot-" + nonce' in expr:
             return {"success": True, "result": json.dumps(self.controls)}
         return {"success": True, "result": None}
 
     def eval_secret(self, task_id, expr):
+        if "reverted" in expr:  # the fill's read-back: the page kept every value
+            return {"success": True, "result": json.dumps({"landed": expr.count('"index"'), "reverted": 0, "missing": []})}
         self.secret_exprs.append(expr)
         if self.fill_error is not None:
             raise self.fill_error(expr)
@@ -254,7 +256,8 @@ class TestLookupFirst:
         out = json.loads(raw)
         assert out["outcome"] == "used_existing" and out["handle"] == meta.id and out["success"]
         assert out["identifier"] == "tek@fazier.test" and asked == []
-        assert page.fills() == [{"index": 1, "token": "current-password", "value": "old-Secret-9"}]
+        assert {f["token"]: (f["index"], f["value"]) for f in page.fills()} == {
+            "username": (0, "tek@fazier.test"), "current-password": (1, "old-Secret-9")}
         assert "old-Secret-9" not in raw and len(store.list_items()) == 1
 
     def test_save_login_also_looks_first(self, store):
@@ -619,7 +622,8 @@ class TestPromptProgram:
         assert out["outcome"] == "saved" and meta.origin == FAZIER and meta.identifier == "tek@fazier.test"
         assert store.resolve_secret(meta.id)["password"] == "pw-Typed-7"
         assert json.loads(seen.read_text())["request"]["username"] == "tek@fazier.test"
-        assert page.fills() == [{"index": 1, "token": "current-password", "value": "pw-Typed-7"}]
+        assert {f["token"]: (f["index"], f["value"]) for f in page.fills()} == {
+            "username": (0, "tek@fazier.test"), "current-password": (1, "pw-Typed-7")}
         _no_secret_anywhere("pw-Typed-7", raw, caplog.text, page.plain_exprs)
 
     def test_not_at_the_mac_the_program_is_not_run(self, store, tmp_path, monkeypatch):
@@ -945,3 +949,100 @@ document.querySelectorAll('input').forEach((el, i, all) => el.addEventListener('
             assert ev("JSON.stringify(window.__got)") == "[0,1,2,3]"
     finally:
         os.killpg(proc.pid, signal.SIGKILL)
+
+
+# ---------------------------------------------------------------------------
+# the fork's own secret-writing flows keep to the page that was checked (v0.23.5's pinned channel)
+# ---------------------------------------------------------------------------
+
+class MovingSupervisor:
+    """A supervisor on session S1 of FAZIER that moves to S2 (another tab) after the first script
+    containing ``move_on``. Like the real one it refuses a pinned session it no longer holds, but would
+    answer an UNPINNED script from S2, which is what a missing pin would let happen."""
+
+    def __init__(self, controls, move_on="", words=""):
+        self.sid, self.controls, self.move_on, self.words, self.sent = "S1", controls, move_on, words, []
+
+    def current_page_session(self):
+        return self.sid
+
+    def focus_page(self, origin, accept=None, target_id=None):
+        return {"ok": True, "url": (origin or FAZIER) + "/x", "session_id": self.sid}
+
+    def evaluate_runtime(self, expression, *, session_id=None, **kw):
+        if session_id is not None and session_id != self.sid:
+            return {"ok": False, "error": "the page session changed since it was validated"}
+        self.sent.append((expression, self.sid))
+        if "unstamped" in expression:
+            out = json.dumps({"unstamped": True})
+        elif "const fills = " in expression:
+            out = json.dumps({"filled": expression.count('"token"')})
+        elif "document.body.innerText" in expression:
+            out = self.words
+        elif 'setAttribute("data-hermes-vault-slot-" + nonce' in expression:
+            out = json.dumps(self.controls)
+        elif "location.href" in expression:
+            out = FAZIER + "/x"
+        else:
+            out = None
+        if self.move_on and self.move_on in expression:
+            self.sid, self.move_on = "S2", ""
+        return {"ok": True, "result": out}
+
+    def writes(self):
+        return [sid for expr, sid in self.sent if "const fills = " in expr]
+
+
+_INSPECT = 'setAttribute("data-hermes-vault-slot-" + nonce'
+
+
+def _on_supervisor(sup, fn, *args, **kw):
+    from tools import browser_vault_tool as bvt
+    with patch.object(bvt, "_ensure_supervisor", return_value=sup), \
+         patch.object(bvt, "_page_backend", return_value=None), \
+         patch.object(bvt, "_bot_desktop_browser_session", return_value=False), \
+         patch.object(bvt, "_harness_tab", return_value=None):
+        return json.loads(fn(*args, **kw))
+
+
+class TestPinnedFlows:
+    @pytest.mark.parametrize("move_on, wrote", [("", True), ("location.href", False), (_INSPECT, False)],
+                             ids=["still", "after-check", "after-inspection"])
+    def test_signup_never_writes_to_another_tab_and_leaves_no_record(self, store, move_on, wrote):
+        from tools import browser_vault_tool as bvt
+        sup = MovingSupervisor(SIGNUP_CONTROLS, move_on)
+        with _live(True):
+            out = _on_supervisor(sup, bvt.browser_vault_login, FAZIER + "/signup", mode="signup",
+                                 username="tek@fazier.test", task_id="t")
+        assert out["success"] is wrote, out
+        assert sup.writes() == (["S1"] if wrote else [])
+        assert len(store.list_items()) == (1 if wrote else 0)
+        if wrote:  # its stamps are cleaned up on the page it stamped
+            assert [sid for e, sid in sup.sent if "unstamped" in e] == ["S1"]
+
+    @pytest.mark.parametrize("move_on, wrote", [("", True), ("location.href", False), (_INSPECT, False)],
+                             ids=["still", "after-check", "after-inspection"])
+    def test_passcode_never_writes_to_another_tab(self, store, monkeypatch, move_on, wrote):
+        from agent.vault_backends import unlock as unlock_mod
+        from tools import browser_vault_tool as bvt
+        sup = MovingSupervisor(X_BOXES, move_on, words=X_WORDS)
+        unlock_mod.set_code_prompt_callback(lambda site, hint: "4821")
+        with patch("agent.vault_backends.unlock.can_prompt_here", return_value=True), _live(True):
+            out = _on_supervisor(sup, bvt.browser_vault_enter_code, task_id="t", kind="passcode")
+        assert out["success"] is wrote, out
+        assert sup.writes() == (["S1"] if wrote else [])
+        assert "4821" not in json.dumps(out)
+
+    def test_a_tab_moved_while_the_person_types_the_passcode_gets_nothing(self, store):
+        from agent.vault_backends import unlock as unlock_mod
+        from tools import browser_vault_tool as bvt
+        sup = MovingSupervisor(X_BOXES, words=X_WORDS)
+
+        def prompt(site, hint):
+            sup.sid = "S2"
+            return "4821"
+        unlock_mod.set_code_prompt_callback(prompt)
+        with patch("agent.vault_backends.unlock.can_prompt_here", return_value=True), _live(True):
+            out = _on_supervisor(sup, bvt.browser_vault_enter_code, task_id="t", kind="passcode")
+        assert out["success"] is False and sup.writes() == []
+        assert "4821" not in json.dumps(out)

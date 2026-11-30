@@ -20,11 +20,14 @@ other.
 from __future__ import annotations
 
 import asyncio
+import base64
+import hmac
+import time
 
 import pytest
 
 from gateway import relay
-from gateway.relay.auth import verify_token
+from gateway.relay.auth import sign
 from gateway.relay.ws_transport import WebSocketRelayTransport, WEBSOCKETS_AVAILABLE
 
 pytestmark = pytest.mark.skipif(not WEBSOCKETS_AVAILABLE, reason="websockets not installed")
@@ -41,6 +44,20 @@ SECRET = "c2VjcmV0LXRoaXJ0eS10d28tYnl0ZXMtb2Yta2V5IQ=="
 #: used `ws://unused` would be asserting the header of a dial the transport
 #: would not make.
 DIAL = "wss://edge.example/relay"
+
+
+def verify_token(token: str, secrets_: list[str]) -> str | None:
+    """The connector's check (relayAuthToken.ts ``verifyToken``), which the gateway does not carry: the
+    payload when ``payload:exp:sig`` is signed by one of the secrets and unexpired, else None."""
+    try:
+        signed, _, sig = base64.urlsafe_b64decode(token + "=" * (-len(token) % 4)).decode().rpartition(":")
+        payload, _, exp = signed.rpartition(":")
+        expires = int(exp)
+    except ValueError:
+        return None
+    if not payload or (expires and expires < time.time()):
+        return None
+    return payload if any(hmac.compare_digest(sign(signed, s), sig) for s in secrets_) else None
 
 
 def _bearer(url: str = DIAL, **kw) -> str | None:

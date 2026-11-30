@@ -59,6 +59,18 @@ def test_marker_with_a_short_note_is_still_silence():
         assert autonomous_silence_report(text) is None, text
 
 
+@pytest.mark.parametrize("marker", ["[SILENT]", "[ SILENT ]", "`[SILENT]`", "[\u200bSILENT]", "[silent]"])
+def test_every_accepted_spelling_of_the_marker_still_lets_a_report_through(marker):
+    """(fork) v0.23.5 accepts more spellings; each is silence alone and beside a note, never over a report."""
+    report = TICKET_5_RESPONSE.replace("[SILENT]\n", "").strip()
+    assert is_autonomous_silence_response(marker)
+    assert is_autonomous_silence_response(f"{marker} No changes detected")
+    for text in (f"{report}\n\n{marker}", f"{marker}\n\n{report}"):
+        assert not is_autonomous_silence_response(text), text
+        kept = autonomous_silence_report(text)
+        assert "Login not active" in kept and "without guessing" in kept and "silent" not in kept.lower()
+
+
 def test_no_marker_means_no_report_to_strip():
     assert autonomous_silence_report("Found 3 backpacks under $40.") is None
     assert autonomous_silence_report("") is None

@@ -309,7 +309,6 @@ def test_a_real_delegated_child_carries_the_parents_person_words(tmp_path, monke
     from run_agent import AIAgent
     from tools import delegate_tool as dt
     import tools.delegate_tool_config as dtc
-    monkeypatch.setattr(dt, "_load_config", lambda: {})
     monkeypatch.setattr(dtc, "_load_config", lambda: {})
     kw = dict(api_key="k", base_url="https://openrouter.ai/api/v1", provider="openrouter",
               api_mode="chat_completions", model="anthropic/claude-sonnet-4.6", platform="cli", quiet_mode=True,

@@ -34,7 +34,7 @@ Read the post-login page before re-filling anything.
 
 @contextmanager
 def _skills(tmp_path):
-    with patch("tools.skill_manager_tool.SKILLS_DIR", tmp_path), \
+    with patch("tools.skills_tool.SKILLS_DIR", tmp_path), \
          patch("agent.skill_utils.get_all_skills_dirs", return_value=[tmp_path]):
         yield
 

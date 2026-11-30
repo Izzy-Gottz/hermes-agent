@@ -249,22 +249,30 @@ _CALLBACK_GETTERS = {"unlock": lambda: get_unlock_prompt_callback(), "login": la
                      "code": lambda: get_code_prompt_callback()}
 
 
-def _in_process_prompt_ok(kind: Optional[str] = None) -> bool:
-    """A surface in THIS process installed the prompt for ``kind`` (any of them when None), and the
-    context is one a human can answer (not cron, webhook, api_server or -q)."""
+def _in_process_prompt_ok(kind: str) -> bool:
+    """A surface in THIS process installed the prompt for ``kind``, and the context is one a human
+    can answer (not cron, webhook, api_server or -q). An unknown kind is never answerable."""
     from tools.approval_context import _no_user_can_answer
     if _no_user_can_answer():
         return False
-    kinds = [kind] if kind in _CALLBACK_GETTERS else list(_CALLBACK_GETTERS)
-    return any(_CALLBACK_GETTERS[k]() is not None for k in kinds)
+    getter = _CALLBACK_GETTERS.get(kind)
+    return getter is not None and getter() is not None
 
 
-def can_prompt_here(kind: Optional[str] = None) -> bool:
-    """Whether the person can be asked for a secret here: an in-process surface prompt for ``kind``
-    (``unlock`` / ``login`` / ``code``; any when None), or the host's own prompt program
-    (agent/vault_backends/secret_prompt.py) with the person live at this Mac. False where no human can
-    answer (cron, a relayed message, a turn from the person's phone)."""
-    if _in_process_prompt_ok(kind):
+def can_prompt_here(prompt: Optional[Callable | str] = None) -> bool:
+    """Whether the person can be asked for a secret here. False where no human can answer (cron, a
+    relayed message, a turn from the person's phone).
+
+    * A callback (upstream): the one the caller is about to use. A chat surface installs only the
+      one-time-code prompt. The host's window is NOT consulted: it is not that callback.
+    * A kind (``unlock`` / ``login`` / ``code``): an in-process surface prompt of that kind, or the
+      host's own prompt program (agent/vault_backends/secret_prompt.py) with the person live at
+      this Mac. None means ``unlock``: a surface that can only take a code cannot take a master
+      password."""
+    if callable(prompt):
+        from tools.approval_context import _no_user_can_answer
+        return not _no_user_can_answer()
+    if _in_process_prompt_ok(prompt or "unlock"):
         return True
     from agent.vault_backends.secret_prompt import external_prompt_ready
     return external_prompt_ready()[0]

@@ -21,12 +21,6 @@ from textwrap import dedent
 
 import pytest
 
-# (fork) The fork's browser vault is nine split tools (browser_vault_login, _fill, _enter_code, ...),
-# kept whole across the v0.23.1 merge; it does not carry upstream's plugin-registered login backends (ctx.register_login_backend), so these upstream
-# tests have nothing to drive. Nothing reaches that path: the fork never registers it. Re-enable if
-# the split vault ever adopts the feature.
-pytestmark = pytest.mark.skip(reason="fork: split browser vault has no plugin-registered login backends (ctx.register_login_backend)")
-
 SECRET = "plugin-dummy-pw-81"
 LEAK = "plugin-leak-canary-93"
 ORIGIN = "https://example.com"
@@ -191,6 +185,9 @@ def page(monkeypatch):
 
     def secret_eval(task_id, expression):
         secret_evals.append(expression)
+        if "reverted" in expression:  # read-back pass: the page kept the value
+            return {"success": True, "result": json.dumps(
+                {"landed": expression.count('"index"'), "reverted": 0, "missing": []})}
         return {"success": True, "result": json.dumps({"filled": 1})}
 
     monkeypatch.setattr(browser_vault_tool, "_eval_js_secret", secret_eval)
@@ -199,9 +196,11 @@ def page(monkeypatch):
 
 def _vault(args):
     from tools.registry import registry
-    import tools.browser_vault_tool  # registers browser_vault
+    import tools.browser_vault_tool  # registers the vault tools
 
-    return registry.dispatch("browser_vault", args, task_id="isolation")
+    # (fork) one tool per action instead of upstream's single ``browser_vault``
+    rest = {k: v for k, v in args.items() if k != "action"}
+    return registry.dispatch(f"browser_vault_{args['action']}", rest, task_id="isolation")
 
 
 def _backend(name):
@@ -334,7 +333,8 @@ def test_plugin_backend_is_off_until_enabled_refused_in_host_and_origin_checked(
     assert [c[0] for c in alpha.calls] == ["get_meta"]  # refused before fill_context, before any secret
     page.origin = ORIGIN
     assert json.loads(_vault({"action": "fill", "handle": "alpha:1"}))["success"] is True
-    assert len(page.secret_evals) == 1 and json.dumps(ORIGIN) in page.secret_evals[0]
+    writes = [e for e in page.secret_evals if "reverted" not in e]  # the read-back polls are not writes
+    assert len(writes) == 1 and json.dumps(ORIGIN) in writes[0]
 
     remote = RemotePluginContext(None, "alpha_vault", {"ctx_methods": ["register_login_backend"]})
     with pytest.raises(PluginHostUnsupported):

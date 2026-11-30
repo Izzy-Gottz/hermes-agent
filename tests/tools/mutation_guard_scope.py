@@ -210,15 +210,6 @@ MUTATIONS = [
     ),
     (
         "teardown",
-        "a scoped teardown pops the process-global toolset check again",
-        REG,
-        '''                if effective_scope is None:
-                    self._toolset_checks.pop(entry.toolset, None)''',
-        '''                self._toolset_checks.pop(entry.toolset, None)''',
-        SCOPE_TESTS,
-    ),
-    (
-        "teardown",
         "a scoped teardown drops aliases from the global partition",
         REG,
         '''                self._drop_aliases_for_toolset(entry.toolset, effective_scope)''',

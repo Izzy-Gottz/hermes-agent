@@ -139,7 +139,6 @@ def _input_target_mismatch(backend, requested_app: str) -> Optional[str]:
 # ── Backend selection — env-swappable for tests ─────────────────────────────
 # Per-Hermes-session cached backends (own cua-driver session, native target, refs, grant namespace).
 _backend_lock = threading.Lock()
-_backend: Optional[ComputerUseBackend] = None  # backward-compatible empty-session injection hook (older tests)
 _backends: dict[str, ComputerUseBackend] = {}
 _backend_call_locks: dict[str, threading.RLock] = {}
 _backend_permission_modes: dict[str, str] = {}
@@ -269,7 +268,7 @@ _NATIVE_BACKEND_NAMES = frozenset({"macos", "macos-native", "native"})
 
 def _new_backend(permission_mode: str) -> ComputerUseBackend:
     # The fork's selection runs first (``$HERMES_COMPUTER_USE_BACKEND``, ``auto`` -> cua-driver or the macOS
-    # native backend, ``noop``); any other name is an upstream computer-use provider plugin
+    # native backend); any other name is an upstream computer-use provider plugin
     # (plugins/computer_use/<name>/, #63f5e0ea45).
     backend_name = _select_backend_name()
     if backend_name in _CUA_BACKEND_NAMES:
@@ -278,8 +277,6 @@ def _new_backend(permission_mode: str) -> ComputerUseBackend:
     if backend_name in _NATIVE_BACKEND_NAMES:
         from tools.computer_use.macos_native_backend import MacNativeBackend
         return MacNativeBackend()
-    if backend_name == "noop":
-        return _NoopBackend()  # pragma: no cover
     from plugins.computer_use import discover_computer_use_providers, load_computer_use_provider
     provider = load_computer_use_provider(backend_name)
     if provider is None:
@@ -290,25 +287,17 @@ def _new_backend(permission_mode: str) -> ComputerUseBackend:
     return provider.create_backend(permission_mode=permission_mode)
 
 def _install_backend(sid: str, backend: ComputerUseBackend, permission_mode: str) -> ComputerUseBackend:
-    """Record a backend in the session caches (the empty session also mirrors it onto the ``_backend`` hook).
-    Caller holds ``_backend_lock``."""
-    global _backend
+    """Record a backend in the session caches. Caller holds ``_backend_lock``."""
     from tools.computer_use.cua_backend import desktop_identity
     _backends[sid], _backend_permission_modes[sid] = backend, permission_mode
     _backend_displays[sid] = desktop_identity()
     _backend_call_locks[sid] = threading.RLock()
-    _backend = backend if sid == "" else _backend
     return backend
 
 def _detach_locked(sid: str) -> tuple[Optional[ComputerUseBackend], Optional[threading.RLock]]:
-    """Remove one session's cache entries, plus the ``_backend`` injection hook when it aliases the empty session
-    (older callers/tests may populate only the hook). Caller holds ``_backend_lock``."""
-    global _backend
+    """Remove one session's cache entries. Caller holds ``_backend_lock``."""
     _backend_permission_modes.pop(sid, None), _backend_displays.pop(sid, None)
     backend, call_lock = _backends.pop(sid, None), _backend_call_locks.pop(sid, None)
-    if sid == "":
-        backend = _backend if backend is None else backend
-        _backend = None if _backend is backend else _backend
     return backend, call_lock
 
 def _stop_backend(backend: ComputerUseBackend, call_lock: Optional[threading.RLock], on_error: Callable[[Exception], None]) -> None:
@@ -335,8 +324,6 @@ def _get_backend(session_id: str = "") -> ComputerUseBackend:
         with _backend_lock:
             # Mode resolved under the cache lock; YOLO mutation never holds the approval lock while releasing it.
             permission_mode = _cua_permission_mode(bare_sid)  # approval state is keyed by the Hermes session id
-            if sid == "" and _backend is not None and sid not in _backends:
-                _install_backend(sid, _backend, permission_mode)  # fold the injection hook into the cache
             if (cached := _backends.get(sid)) is None:
                 backend = _new_backend(permission_mode)
                 backend.start()  # under the cache lock: one backend per session; a concurrent toggle releases it
@@ -408,44 +395,14 @@ def _shutdown_backend_atexit() -> None:
     the Hermes process that spawned it (#28152 item 3). #69903 kept the orphan from burning a core by
     disabling the cursor overlay; the process itself still lingered.
     """
-    global _backend
     with _backend_lock:
         unique = {id(b): (b, _backend_call_locks.get(sid)) for sid, b in _backends.items()}
-        if _backend is not None:
-            unique.setdefault(id(_backend), (_backend, _backend_call_locks.get("")))
-        _backend = None
         _backends.clear(), _backend_call_locks.clear(), _backend_permission_modes.clear(), _backend_displays.clear()
         _stall_detectors.clear()
     with _approval_lock:
         _escalation_warned.clear()
     for backend, call_lock in unique.values():
         _stop_backend(backend, call_lock, lambda e: logger.debug("cua-driver atexit teardown failed: %s", e))
-
-def reset_backend_for_tests() -> None:  # pragma: no cover — tear down the cached backend and per-session state
-    _shutdown_backend_atexit()
-    _reset_screenshot_dedup()
-
-def _noop_stub(name: str, *params: str, result: Any = None):
-    # Recording stub: positional args are folded in under *params* (declared params default to None). ``result`` may
-    # be a factory of the recorded kwargs; None -> a trivial ok ActionResult.
-    def method(self, *pos, **kw):
-        self.calls.append((name, call := {**dict.fromkeys(params), **dict(zip(params, pos)), **kw}))
-        return result(call) if callable(result) else ActionResult(ok=True, action=name) if result is None else result
-    return method
-
-class _NoopBackend(ComputerUseBackend):  # pragma: no cover
-    """Test stub (tests patch ``_new_backend`` to return it). Records ``(name, kwargs)`` calls; returns trivial results."""
-
-    def __init__(self) -> None: self.calls: list[tuple[str, dict[str, Any]]] = []
-    start = stop = lambda self: None
-    def is_available(self) -> bool: return True
-
-    capture = _noop_stub("capture", "mode", "app", "pid", "window_id", result=lambda kw: CaptureResult(
-        mode=kw["mode"] or "som", width=1024, height=768, png_b64=None, elements=[], app=kw["app"] or "", window_title=""))
-    click, drag, scroll = _noop_stub("click"), _noop_stub("drag"), _noop_stub("scroll")
-    type_text, key, set_value = _noop_stub("type", "text"), _noop_stub("key", "keys"), _noop_stub("set_value", "value", "element")
-    list_apps, list_windows = _noop_stub("list_apps", result=[]), _noop_stub("list_windows", result=[])
-    focus_app = _noop_stub("focus_app", "app", "raise_window")
 
 # ── steps: several actions, one round-trip ──────────────────────────────────
 # A batch is a round-trip saver, not a macro language: small enough that the
@@ -1438,8 +1395,6 @@ def _bounds_hints(elements: list[UIElement], image_width: int, image_height: int
             "space — derive click points from element bounds, or scale screenshot positions up accordingly")
     return round(max(max_x / image_width, max_y / image_height), 2), note
 
-_bounds_scale = lambda elements, image_width, image_height: _bounds_hints(elements, image_width, image_height)[0]
-_bounds_space_note = lambda elements, image_width, image_height: _bounds_hints(elements, image_width, image_height)[1]
 
 def _capture_lost_detail(cap: CaptureResult, visible_elements: List[UIElement], truncated_elements: int) -> bool:
     """True when the in-context response drops information the full tree has."""
@@ -1802,7 +1757,7 @@ def check_computer_use_requirements() -> bool:
         if ((load_config() or {}).get("computer_use") or {}).get("enabled") is False:
             return False
     name = _select_backend_name()
-    if name not in _CUA_BACKEND_NAMES | _NATIVE_BACKEND_NAMES | {"noop", "auto"}:
+    if name not in _CUA_BACKEND_NAMES | _NATIVE_BACKEND_NAMES | {"auto"}:
         from plugins.computer_use import load_computer_use_provider
         provider = load_computer_use_provider(name)
         # Unregistered stays True: the call then names the missing provider instead of the tool vanishing.
@@ -1819,7 +1774,3 @@ def check_computer_use_requirements() -> bool:
         from tools.bot_desktop import placement
         return placement.resolve().where == placement.TERMINAL
     return False
-
-def get_computer_use_schema() -> dict[str, Any]:
-    from tools.computer_use.schema import COMPUTER_USE_SCHEMA
-    return COMPUTER_USE_SCHEMA

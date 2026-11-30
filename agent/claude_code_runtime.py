@@ -1100,8 +1100,9 @@ def _record_claude_code_usage(agent, turn) -> Dict[str, Any]:
             try:
                 if not agent._session_db_created:
                     agent._ensure_db_session()
-                agent._session_db.queue_token_counts(
-                    agent.session_id,
+                from agent.turn_usage import queue_usage
+                queue_usage(
+                    agent,
                     model=agent.model,
                     billing_provider=agent.provider,
                     billing_base_url=agent.base_url,
@@ -1160,8 +1161,9 @@ def _record_claude_code_usage(agent, turn) -> Dict[str, Any]:
         try:
             if not agent._session_db_created:
                 agent._ensure_db_session()
-            agent._session_db.queue_token_counts(
-                agent.session_id,
+            from agent.turn_usage import queue_usage
+            queue_usage(
+                agent,
                 input_tokens=canonical.input_tokens,
                 output_tokens=canonical.output_tokens,
                 cache_read_tokens=canonical.cache_read_tokens,
