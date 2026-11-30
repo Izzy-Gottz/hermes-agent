@@ -1,5 +1,6 @@
 """Stop, end to end: a real HTTP client, gateway, agent and terminal command. Only the model is made up:
-asked for WORK it runs one long command, asked for anything else it answers."""
+asked for WORK it runs one long command, asked for anything else it answers. ``STOP_BRAIN=claude`` uses
+``stop_claude_cli.py`` as the ``claude`` program, with Hermes' real tool server under it."""
 import asyncio
 import json
 import os
@@ -13,7 +14,10 @@ from tests.waiting import async_wait_until
 
 HOME = Path(os.environ['HERMES_HOME'])
 BEATS = HOME / 'beats'
-COMMAND = f'for n in $(seq 600); do echo x >> "{BEATS}"; sleep 0.1; done'
+INBOX = HOME / 'inbox'
+CLAUDE = os.environ.get('STOP_BRAIN') == 'claude'
+# It ignores the signals an orphaned command gets, so that only being stopped ends it.
+COMMAND = f'trap "" PIPE TERM HUP; for n in $(seq 600); do echo x >> "{BEATS}"; sleep 0.1; done'
 
 
 class Model(BaseHTTPRequestHandler):
@@ -103,9 +107,14 @@ async def probe(model):
         assert beats() == at_answer, 'the stopped command was still running when the next message was answered'
     await server.cleanup()
 
-    chats = [m for m in model.requests if any('WORK' in json.dumps(x.get('content')) for x in m)]
-    before_next = [m for m in chats if not any('NEXT' in json.dumps(x.get('content')) for x in m)]
-    assert len(before_next) == 1, ('the stopped message asked the model again', before_next)
+    if CLAUDE:
+        asked = [json.loads(line) for line in INBOX.read_text().splitlines()]
+        assert sum('WORK' in text for text in asked) == 1, ('the stopped message was sent again', asked)
+        assert not model.requests, ('the claude route asked another model', model.requests)
+    else:
+        chats = [m for m in model.requests if any('WORK' in json.dumps(x.get('content')) for x in m)]
+        before_next = [m for m in chats if not any('NEXT' in json.dumps(x.get('content')) for x in m)]
+        assert len(before_next) == 1, ('the stopped message asked the model again', before_next)
     assert all(r['status'] == 'terminal' for r in rows()) and len(rows()) == 2, rows()
     (HOME / 'receipt.json').write_text(json.dumps({'beats': at_answer, 'rows': len(rows())}))
 
@@ -115,8 +124,20 @@ if __name__ == '__main__':
     model.requests = []
     threading.Thread(target=model.serve_forever, daemon=True).start()
     base = f'http://127.0.0.1:{model.server_port}/v1'
+    if CLAUDE:
+        from agent.transports import claude_code_session
+        # No sign-in, real or made up: the stand-in needs none.
+        claude_code_session.resolve_oauth_token = lambda env_var: ''
+        program = HOME / 'claude'
+        program.write_text(f'#!{sys.executable}\n' + (Path(__file__).parent / 'stop_claude_cli.py').read_text())
+        program.chmod(0o755)
+        os.environ.update(STOP_INBOX=str(INBOX), STOP_COMMAND=COMMAND)
+        brain = ('model:\n  default: claude-fake\n  provider: claude-code-cli\n'
+                 f'claude_code:\n  binary: {json.dumps(str(program))}\n')
+    else:
+        brain = f'model:\n  default: local-wire-stub\n  provider: custom\n  base_url: {base}\n'
     (HOME / 'config.yaml').write_text(
-        f'model:\n  default: local-wire-stub\n  provider: custom\n  base_url: {base}\n'
+        brain +
         f'auxiliary:\n  title_generation:\n    enabled: false\nterminal:\n  cwd: {HOME}\n')
     code = 0
     try:
