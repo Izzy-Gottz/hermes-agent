@@ -836,18 +836,24 @@ def _run_cli_killing_process_group(cmd, code, env, timeout):
         child_env = run_as.clean_env(target, extra=env, base={})
         cmd = run_as.argv(target, list(cmd), child_env)
         popen_env, popen_cwd = {"PATH": "/usr/bin:/bin"}, "/"
-    proc = subprocess.Popen(
-        cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-        text=True, encoding="utf-8", errors="replace", env=popen_env, cwd=popen_cwd, **_group_popen_kwargs(),
-    )
-    proc._hermes_run_as = target
-    try:
-        stdout, stderr = _communicate_until_stopped(proc, code, timeout)
-    except (subprocess.TimeoutExpired, _StoppedByPerson):
-        _kill_cli_process_group(proc)
-        with contextlib.suppress(subprocess.TimeoutExpired):
-            proc.communicate(timeout=_POST_KILL_DRAIN_S)
-        raise
+
+    def spawn():
+        proc = subprocess.Popen(
+            cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            text=True, encoding="utf-8", errors="replace", env=popen_env, cwd=popen_cwd, **_group_popen_kwargs(),
+        )
+        proc._hermes_run_as = target
+        return proc
+
+    from tools.environments.base import foreground_spawn
+    with foreground_spawn(spawn, _kill_cli_process_group) as proc:
+        try:
+            stdout, stderr = _communicate_until_stopped(proc, code, timeout)
+        except (subprocess.TimeoutExpired, _StoppedByPerson):
+            _kill_cli_process_group(proc)
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                proc.communicate(timeout=_POST_KILL_DRAIN_S)
+            raise
     return subprocess.CompletedProcess(cmd, proc.returncode, stdout, stderr)
 
 

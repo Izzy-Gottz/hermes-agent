@@ -87,6 +87,7 @@ import logging
 import os
 import re
 import sys
+import threading
 from typing import Any, Callable, Optional
 
 logger = logging.getLogger(__name__)
@@ -813,6 +814,24 @@ def adopt_fix_key(env: Optional[dict] = None) -> bool:
     return False
 
 
+def end_commands_with_this_process() -> None:
+    """On SIGTERM, end the commands and browser scripts still running for a call here, then exit by
+    that signal. Each has its own process group, so without this they outlive the server and go on
+    working after the person's Stop. What was started in the background is not touched."""
+    import signal
+    if os.name != "posix" or threading.current_thread() is not threading.main_thread():
+        return
+
+    def _end(signum, frame):
+        signal.signal(signum, signal.SIG_DFL)
+        try:
+            from tools.environments.base import kill_live_foreground_processes
+            kill_live_foreground_processes(now=True)
+        finally:
+            os.kill(os.getpid(), signum)
+    signal.signal(signal.SIGTERM, _end)
+
+
 def main(argv: Optional[list[str]] = None) -> int:
     """Entry point for `python -m agent.transports.hermes_tools_mcp_server`."""
     argv = argv or sys.argv[1:]
@@ -866,6 +885,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         sys.stderr.write(f"hermes-tools MCP server cannot start: {exc}\n")
         return 2
 
+    end_commands_with_this_process()
     # MCPServer.run() defaults to stdio transport, which is what codex
     # spawns us on.
     try:

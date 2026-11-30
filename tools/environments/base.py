@@ -106,6 +106,33 @@ def _leave_foreground_spawn(env: "BaseEnvironment", spawned) -> bool:
         return _exit_fenced
 
 
+@contextmanager
+def foreground_spawn(spawn: Callable, kill: Callable):
+    """(fork) ``spawn()`` a process group outside any environment (a browser script) that ends with
+    this process, as a foreground command does: the exit kill calls ``kill(proc)`` while it is ours."""
+    class _Owner:
+        @staticmethod
+        def _kill_process(proc):
+            if proc.returncode is None:  # unreaped, so its pid is still its own
+                kill(proc)
+        _force_kill_process = _kill_process
+
+    if not _enter_foreground_spawn():
+        raise InterruptedError("host is exiting: not started")  # an OSError, as a failed start is
+    proc = None
+    try:
+        proc = spawn()
+    finally:
+        fenced = _leave_foreground_spawn(_Owner, proc)
+    try:
+        if fenced:
+            _Owner._kill_process(proc)
+        yield proc
+    finally:
+        with _live_foreground_cond:
+            _live_foreground.pop(id(proc), None)
+
+
 def _quiet_kill(kill: Callable, proc) -> None:
     try:
         kill(proc)

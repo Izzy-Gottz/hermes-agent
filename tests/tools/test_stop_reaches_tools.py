@@ -2,6 +2,7 @@
 
 import json
 import os
+import signal
 import subprocess
 import sys
 import textwrap
@@ -138,7 +139,7 @@ def test_a_worker_still_running_keeps_its_stop_after_the_turn_is_cleared():
     _ic_signal_tool_workers(agent, True, latch=True)
     agent.clear_interrupt()
     go.set()
-    t.join(5)
+    t.join(60)  # leaving imports run_agent the first time
     assert seen == {"during": True, "after": False}
 
 
@@ -299,8 +300,8 @@ def stuck(bridge):
     ignores Stop. Returns it with the spec Hermes would have bound."""
     started = []
 
-    def start(deaf=False):
-        args = ["-c", STUCK.format(deaf=deaf)]
+    def start(deaf=False, code=None):
+        args = ["-c", code or STUCK.format(deaf=deaf)]
         env = {k: v for k, v in _child_env(bridge).items() if k != "PYTHONPATH"} | {"PYTHONPATH": str(REPO)}
         proc = subprocess.Popen([sys.executable, *args], env=env, cwd=str(REPO))
         started.append(proc)
@@ -322,6 +323,44 @@ def test_a_server_whose_call_ignores_stop_is_ended(bridge, stuck, deaf, monkeypa
     assert not bridge.wait_idle(0.5) and proc.poll() is None
     assert bridge.end_stuck_server() and not bridge.active
     assert proc.wait(timeout=5) < 0
+
+
+# A call that ignores Stop while its script runs (a browser script's own runner, its Stop check
+# taken out), beside a background program the same server started. Both end by themselves in 20 s.
+STUCK_SCRIPT = textwrap.dedent("""
+    import subprocess, sys, threading, time
+    from agent.transports.hermes_tool_bridge import bridge_hold
+    from agent.transports.hermes_tools_mcp_server import end_commands_with_this_process
+    from tools import browser_use_cli, interrupt
+    BEATS = "import sys, time\\nfor n in range(200):\\n    open(sys.argv[1], 'a').write('.'); time.sleep(0.1)"
+    interrupt.is_interrupted = lambda *a, **k: False
+    end_commands_with_this_process()
+    subprocess.Popen([sys.executable, "-c", BEATS, {background!r}], start_new_session=True)
+    def call():
+        with bridge_hold():
+            browser_use_cli._run_cli_killing_process_group([sys.executable, "-c", BEATS, {script!r}], "", None, 60)
+    threading.Thread(target=call, daemon=True).start()
+    time.sleep(60)
+""")
+
+
+def test_a_script_ends_with_its_server_and_background_work_does_not(bridge, stuck, tmp_path, monkeypatch):
+    monkeypatch.setattr("agent.transports.hermes_tool_bridge._END_SERVER_SECONDS", 5.0)
+    script, background = tmp_path / "script", tmp_path / "background"
+
+    def beats(path):
+        before = path.stat().st_size
+        return _wait_for(lambda: path.stat().st_size > before, 1.5)
+
+    proc, spec = stuck(code=STUCK_SCRIPT.format(script=str(script), background=str(background)))
+    assert _wait_for(lambda: script.exists() and background.exists(), 20)
+    bridge.bind_fix_key(os.getpid(), server=spec)
+    bridge.stop_calls()
+    assert not bridge.wait_idle(0.5) and beats(script), "the call ignores Stop"
+    assert bridge.end_stuck_server()
+    assert proc.wait(timeout=5) == -signal.SIGTERM
+    assert not beats(script), "the script went on after its server ended"
+    assert beats(background)
 
 
 @pytest.mark.parametrize("who", ["another_command", "not_below_claude", "nothing_bound"])
