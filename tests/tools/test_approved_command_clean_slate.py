@@ -25,6 +25,7 @@ import pytest
 
 from tools import terminal_tool as tt
 from tools.interrupt import (
+    NOT_STARTED_STOPPED,
     set_interrupt,
     is_interrupted,
     _interrupted_threads,
@@ -73,16 +74,18 @@ def test_approved_command_clears_stale_interrupt_bit():
     assert "[Command interrupted]" not in result["output"]
 
 
-def test_non_approved_command_still_interrupts_on_stale_bit(monkeypatch):
-    """A command that is auto-approved but NOT user-approved keeps the current
-    interrupt behavior: a pre-existing bit still kills it (DO-NOT-BREAK)."""
+def test_non_approved_command_still_interrupts_on_stale_bit(monkeypatch, tmp_path):
+    """A command that is auto-approved but NOT user-approved is still stopped by
+    a pre-existing bit (DO-NOT-BREAK). (fork) It is not started at all."""
     monkeypatch.setattr(tt, "_check_all_guards", lambda *a, **k: {"approved": True})
+    ran = tmp_path / "ran"
     set_interrupt(True)
 
-    result = json.loads(tt.terminal_tool(command="sleep 0.5; echo DONE"))
+    result = json.loads(tt.terminal_tool(command=f"touch {ran}; sleep 0.5; echo DONE"))
 
     assert result["exit_code"] == 130, result
-    assert "[Command interrupted]" in result["output"]
+    assert result["error"] == NOT_STARTED_STOPPED
+    assert not ran.exists() and is_interrupted()
 
 
 @pytest.mark.platforms("linux")
@@ -163,10 +166,11 @@ def test_natural_exit_130_not_mislabeled_as_interrupt(monkeypatch):
 
 def test_retry_backoff_does_not_clear_genuine_interrupt(monkeypatch):
     """A genuine interrupt that lands during the retry backoff must survive
-    (the clear runs ONCE before the loop, never re-clearing on retries)."""
+    (the clear runs ONCE before the loop, never re-clearing on retries).
+    (fork) The retry is not made, and the result does not claim nothing ran."""
     from tools.environments.local import LocalEnvironment
 
-    calls = {"n": 0, "interrupted_at_retry": None}
+    calls = {"n": 0}
 
     def fake_execute(self, command, **kw):
         if "sleep 1" not in command:  # ignore any incidental execute calls
@@ -175,9 +179,7 @@ def test_retry_backoff_does_not_clear_genuine_interrupt(monkeypatch):
         if calls["n"] == 1:
             set_interrupt(True)  # Stop lands during the first attempt / backoff
             raise RuntimeError("transient backend error")
-        # Second attempt: the bit set during the backoff must NOT be re-cleared.
-        calls["interrupted_at_retry"] = is_interrupted()
-        return {"output": "partial\n[Command interrupted]", "returncode": 130}
+        return {"output": "ran again", "returncode": 0}
 
     monkeypatch.setattr(LocalEnvironment, "execute", fake_execute)
     monkeypatch.setattr("tools.terminal_tool.time.sleep", lambda *a, **k: None)
@@ -185,9 +187,10 @@ def test_retry_backoff_does_not_clear_genuine_interrupt(monkeypatch):
 
     result = json.loads(tt.terminal_tool(command="sleep 1", force=True, task_id="retry-test"))
 
-    assert calls["n"] == 2, calls
-    assert calls["interrupted_at_retry"] is True, "retry must NOT re-clear a genuine interrupt"
+    assert calls["n"] == 1, calls
+    assert is_interrupted(), "a retry must NOT clear a genuine interrupt"
     assert result["exit_code"] == 130, result
+    assert "may have had an effect" in result["error"]
 
 
 # ---------------------------------------------------------------------------
@@ -215,25 +218,23 @@ def test_execute_code_approved_clears_stale_interrupt_bit(monkeypatch):
     assert "execution interrupted" not in result["output"]
 
 
-def test_execute_code_non_approved_still_interrupts_on_stale_bit(monkeypatch):
-    """Non-user-approved execute_code keeps current interrupt behavior."""
+def test_execute_code_non_approved_still_interrupts_on_stale_bit(monkeypatch, tmp_path):
+    """Non-user-approved execute_code is still stopped. (fork) It is not started at all."""
     from tools.code_execution_tool import execute_code
 
     monkeypatch.setattr(
         "tools.approval.check_execute_code_guard",
         lambda *a, **k: {"approved": True},  # approved, but NOT user_approved
     )
+    ran = tmp_path / "ran"
     set_interrupt(True)
 
     result = json.loads(execute_code(
-        code='import time; time.sleep(0.5); print("CODE_DONE")',
+        code=f'open({str(ran)!r}, "w").close()',
         task_id="test-clean-slate-2",
     ))
 
-    # Killed on the first poll before the script can print.
-    assert "CODE_DONE" not in result["output"], result
-    assert result["status"] == "interrupted", result
-    assert result["output"] == "[execution interrupted]"
-    assert "user sent a new message" not in result["output"]
+    assert result["error"] == NOT_STARTED_STOPPED, result
+    assert not ran.exists() and is_interrupted()
 
 
