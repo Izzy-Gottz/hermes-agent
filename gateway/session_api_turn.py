@@ -365,6 +365,25 @@ _STOP_RETRY_S = 0.1
 _STOP_PATIENCE_S = 120.0
 
 
+def _turn_process_reaper(authority, ref, generation):
+    """What ends the background processes the running claim started (as `/stop` does), or None.
+    Taken before the Stop: a turn that ends lets go of these, and what it left running is kept."""
+    adopted_generation, agent = authority.adopted.get(ref.session_id, (None, None))
+    task_id = getattr(agent, '_gateway_turn_process_task_id', '')
+    baseline = getattr(agent, '_gateway_turn_process_baseline', None)
+    if adopted_generation != generation or not task_id or baseline is None:
+        return None
+    from contextvars import copy_context
+    import threading
+    from gateway.run import _reap_gateway_turn_processes
+    return threading.Thread(
+        target=copy_context().run, args=(_reap_gateway_turn_processes, task_id, baseline),
+        # The id is the session's: once a newer claim runs, a new process may be that one's.
+        kwargs={'source': 'api_client_left',
+                'is_still_current': lambda: authority.executing.get(ref.session_id) in (None, generation)},
+        name=f'api-left-reaper-{task_id[:12]}', daemon=True)
+
+
 async def stop_left_turn(authority, ref, admission_id):
     """Stop the one admission its client left: cancelled while queued, interrupted once claimed. A
     busy store or a claim moving underneath is tried again, because a Stop that is dropped leaves
@@ -384,7 +403,10 @@ async def stop_left_turn(authority, ref, admission_id):
                 row = await authority.cancel_or_claimed(actor, ref, admission_id)
             if row is None or row['status'] != 'started':
                 return
+            reaper = _turn_process_reaper(authority, ref, row['generation'])
             await authority.interrupt(actor, ref, row['generation'])
+            if reaper is not None:
+                reaper.start()
             log.info('API client left; interrupted its turn %s', admission_id)
             return
         except (AuthorityRefusal, *STORE_FAILURES) as exc:

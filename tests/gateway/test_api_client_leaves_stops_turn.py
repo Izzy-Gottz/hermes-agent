@@ -146,6 +146,51 @@ async def test_a_stop_before_the_turn_has_its_agent_reaches_that_agent(client, t
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize('leaves', [True, False])
+async def test_only_a_stopped_turns_own_background_processes_end(client, turns, monkeypatch, leaves):
+    from tools.process_registry import process_registry
+    ended = []
+    monkeypatch.setattr(process_registry, 'kill_started_since',
+                        lambda task_id, baseline, *, source: ended.append((task_id, baseline)) or 1)
+    async with client() as http:
+        response = await ask(http, 'work')
+        await until(lambda: 'work' in turns.agents and 'chat' in turns.owner.adopted)
+        agent = turns.agents['work']
+        agent._gateway_turn_process_task_id, agent._gateway_turn_process_baseline = 'chat', frozenset({'older'})
+        if leaves:
+            response.close()
+            await until(lambda: ended)
+        else:
+            turns.release.set()
+            await response.text()
+            await asyncio.sleep(0.3)
+    assert ended == ([('chat', frozenset({'older'}))] if leaves else [])
+
+
+@pytest.mark.asyncio
+async def test_a_newer_turns_processes_are_left_alone(client, turns, monkeypatch):
+    from tools.process_registry import process_registry
+    ended = []
+    monkeypatch.setattr(process_registry, 'kill_started_since',
+                        lambda *a, **k: ended.append(a) or 1)
+    async with client() as http:
+        response = await ask(http, 'work')
+        await until(lambda: 'work' in turns.agents and 'chat' in turns.owner.adopted)
+        agent, generation = turns.agents['work'], turns.owner.executing['chat']
+        agent._gateway_turn_process_task_id, agent._gateway_turn_process_baseline = 'chat', frozenset()
+        ref = SessionRef(turns.owner.profile_id, 'chat')
+        assert session_api_turn._turn_process_reaper(turns.owner, ref, generation + 1) is None
+        reaper = session_api_turn._turn_process_reaper(turns.owner, ref, generation)
+        with monkeypatch.context() as newer:
+            newer.setitem(turns.owner.executing, 'chat', generation + 1)
+            reaper.start()
+            reaper.join(5)
+        assert not reaper.is_alive() and not ended
+        turns.release.set()
+        await response.text()
+
+
+@pytest.mark.asyncio
 async def test_a_client_that_can_ask_again_keeps_its_turn(client, turns):
     async with client() as http:
         response = await ask(http, 'work', **{'Idempotency-Key': 'mine'})
