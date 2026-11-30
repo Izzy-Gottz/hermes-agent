@@ -122,6 +122,7 @@ async def test_retry_preserves_channel_prompt(monkeypatch):
             {"role": "assistant", "content": "old reply"},
         ],
         rewrite_transcript=MagicMock(),
+        active_rows=lambda session_id: None,
     )
     runner._handle_message = AsyncMock(return_value="ok")
 
