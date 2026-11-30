@@ -663,7 +663,7 @@ class ToolRegistry:
         """
         return None if scope == "" else scope
 
-    def _merged_aliases(self, scope: Optional[str] = None) -> Dict[str, str]:
+    def _merged_aliases(self, scope: Optional[str] = None) -> dict[str, str]:
         """Return global toolset aliases overlaid with one profile's."""
         active_scope = scope or self.current_scope_key()
         merged = dict(self._toolset_aliases)
