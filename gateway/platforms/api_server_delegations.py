@@ -22,7 +22,7 @@ def _http_routes(adapter) -> list[tuple[str, str, Any]]:
 
 
 def _stop(delegation_id: str) -> tuple[int, dict[str, Any]]:
-    from tools.async_delegation import get_durable_delegation, interrupt_delegation
+    from agent.subagents.background import get_durable_delegation, interrupt_delegation
 
     body: dict[str, Any] = {"delegation_id": delegation_id}
     # The registry is process-wide and the ledger is per profile: a unit this profile's ledger

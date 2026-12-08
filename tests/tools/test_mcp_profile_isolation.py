@@ -35,7 +35,7 @@ pytest.skip("per-profile MCP partitions were superseded by upstream's scope-key 
             allow_module_level=True)
 
 import agent.secret_scope as secret_scope
-import tools.mcp_tool as mcp
+import tools.mcp.client as mcp
 from hermes_constants import (
     reset_hermes_home_override,
     set_hermes_home_override,

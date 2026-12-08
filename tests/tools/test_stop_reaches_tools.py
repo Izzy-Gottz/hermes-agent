@@ -13,8 +13,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from tools import interrupt
-from tools.interrupt import (
+from tools import context as interrupt
+from tools.context import (
     NOT_STARTED_STOPPED, clear_current_thread_interrupt, is_interrupted, is_stopped, set_interrupt,
 )
 
@@ -188,7 +188,7 @@ CHILD = textwrap.dedent("""
     import os, sys
     from agent.transports.hermes_tool_bridge import bridge_hold
     from tools import browser_use_cli as cli
-    from tools.interrupt import is_interrupted
+    from tools.context import is_interrupted
     script, out = sys.argv[1:3]
     with bridge_hold() as hold:
         if hold.stopped:

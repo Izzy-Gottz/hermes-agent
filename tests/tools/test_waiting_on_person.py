@@ -28,7 +28,7 @@ from tools import approval_human_wait as hw
 # --------------------------------------------------------------------------- outside the MCP server
 
 def test_the_entering_threads_activity_callback_is_stamped_while_waiting(monkeypatch):
-    from tools.environments.base import set_activity_callback
+    from terminal_backends.environment import set_activity_callback
 
     monkeypatch.delenv("HERMES_MCP_TOOL_PROFILE", raising=False)
     stamps = []
@@ -44,7 +44,7 @@ def test_the_entering_threads_activity_callback_is_stamped_while_waiting(monkeyp
 
 
 def test_the_heartbeat_stops_when_the_wait_does(monkeypatch):
-    from tools.environments.base import set_activity_callback
+    from terminal_backends.environment import set_activity_callback
 
     monkeypatch.delenv("HERMES_MCP_TOOL_PROFILE", raising=False)
     stamps = []
@@ -68,7 +68,7 @@ def test_the_wait_is_counted_as_a_humans(monkeypatch):
 
 
 def test_outside_the_server_an_interrupted_turn_is_a_gone_one(monkeypatch):
-    from tools.interrupt import set_interrupt
+    from tools.context import set_interrupt
 
     monkeypatch.delenv("HERMES_MCP_TOOL_PROFILE", raising=False)
     gone = []

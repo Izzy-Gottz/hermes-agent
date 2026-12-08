@@ -145,7 +145,7 @@ def _on_cloud_computer() -> bool:
     if sys.platform == "darwin" or not sys.platform.startswith("linux"):
         return False
     try:
-        from tools import browser_session_cloud as cloud
+        from browser import session_cloud as cloud
         return bool(cloud.use_real_profile() and cloud.use_kept_profile())
     except Exception:
         return False

@@ -46,7 +46,7 @@ OOM_SCORE_ADJ = 1000
 
 
 def _cfg(key: str, default, parse):
-    from tools.browser_session_cloud import browser_cfg
+    from browser.session_cloud import browser_cfg
     return browser_cfg(key, default, parse)
 
 
@@ -55,7 +55,7 @@ def active() -> bool:
     if not sys.platform.startswith("linux"):
         return False
     try:
-        from tools import browser_session_cloud as cloud
+        from browser import session_cloud as cloud
         return bool(cloud.use_real_profile() and cloud.use_kept_profile())
     except Exception:  # noqa: BLE001 - a config we cannot read is not the cloud lane
         return False
@@ -131,7 +131,7 @@ def mark_tree(data_dir: Optional[str], proc_root: str = "/proc") -> int:
     were raised."""
     if not active() or not data_dir:
         return 0
-    from tools.environments import run_as
+    from terminal_backends import run_as
     try:
         target = run_as.resolve_browser() if proc_root == "/proc" else None
     except run_as.RunAsUnavailable:

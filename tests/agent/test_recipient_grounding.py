@@ -307,8 +307,8 @@ def test_a_real_delegated_child_carries_the_parents_person_words(tmp_path, monke
     monkeypatch.setenv("HERMES_HOME", str(tmp_path))
     (tmp_path / "config.yaml").write_text("model:\n  default: anthropic/claude-sonnet-4.6\n", encoding="utf-8")
     from run_agent import AIAgent
-    from tools import delegate_tool as dt
-    import tools.delegate_tool_config as dtc
+    from agent.subagents import spawn as dt
+    import agent.subagents.config as dtc
     monkeypatch.setattr(dtc, "_load_config", lambda: {})
     kw = dict(api_key="k", base_url="https://openrouter.ai/api/v1", provider="openrouter",
               api_mode="chat_completions", model="anthropic/claude-sonnet-4.6", platform="cli", quiet_mode=True,

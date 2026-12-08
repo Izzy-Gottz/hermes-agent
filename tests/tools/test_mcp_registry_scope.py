@@ -31,7 +31,7 @@ import pytest
 
 import agent.secret_scope as secret_scope
 import toolsets
-import tools.mcp_tool as mcp
+import tools.mcp.client as mcp
 from hermes_constants import (
     hermes_home_key,
     reset_hermes_home_override,
@@ -794,7 +794,7 @@ def test_unscoped_registration_says_so_loudly(homes, caplog):
     import logging
 
     secret_scope.set_multiplex_active(True)
-    with caplog.at_level(logging.ERROR, logger="tools.mcp_tool"):
+    with caplog.at_level(logging.ERROR, logger="tools.mcp.client"):
         assert mcp._mcp_registry_scope() == mcp._UNSCOPED_PROFILE_KEY
     assert any(
         "advertised to NO profile" in record.getMessage()

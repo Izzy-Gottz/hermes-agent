@@ -49,7 +49,7 @@ import pytest
 
 from tools import browser_tool_fidelity as fid
 from tools import browser_launcher as launcher
-from tools import browser_session as bs
+from browser import session as bs
 
 MACBOOK = {"width": 1470.0, "height": 956.0, "scale": 2.0, "top": 33.0, "bottom": 72.0}
 CFT_154 = {"brand": None, "ua_suffix": None, "full_version": "154.0.8037.57", "major": 154}
@@ -148,13 +148,13 @@ class TestSignedOutLaunch:
 
     def test_linux_virtual_display_is_declared_not_invented(self, tmp_path):
         with patch.object(fid.sys, "platform", "linux"), \
-             patch("tools.browser_session_cloud.browser_section", return_value={"virtual_display": "1920x1080"}):
+             patch("browser.session_cloud.browser_section", return_value={"virtual_display": "1920x1080"}):
             display = fid.launch_display()
         assert display == {"width": 1920.0, "height": 1080.0, "scale": 1.0, "top": 0.0, "bottom": 0.0, "depth": 24}
         switches, _ = self._launch(tmp_path, display=display)
         assert switches[-1] == "--screen-info={1920x1080 devicePixelRatio=1 workAreaTop=0 workAreaBottom=0 colorDepth=24}"
         with patch.object(fid.sys, "platform", "linux"), \
-             patch("tools.browser_session_cloud.browser_section", return_value={}):
+             patch("browser.session_cloud.browser_section", return_value={}):
             assert fid.launch_display() is None  # unset: Chrome's own screen stays, nothing is made up
 
 
@@ -167,11 +167,11 @@ class TestSignedOutSession:
     @pytest.fixture(autouse=True)
     def _host(self, monkeypatch):
         from types import SimpleNamespace
-        from tools.bot_desktop import placement
+        from bots.desktop import placement
         from tools import browser_lightpanda
         self.launches, self.keepers = [], []
-        monkeypatch.setattr("tools.bot_desktop.runtime.tool_placement", lambda: placement.GATEWAY)
-        monkeypatch.setattr("tools.bot_desktop.runtime.published_env", lambda: {})
+        monkeypatch.setattr("bots.desktop.runtime.tool_placement", lambda: placement.GATEWAY)
+        monkeypatch.setattr("bots.desktop.runtime.published_env", lambda: {})
         monkeypatch.setattr(bs, "ensure_screen_for_headed_chromium", lambda: None)
         monkeypatch.setattr(browser_lightpanda, "using_lightpanda_engine", lambda: False)
         monkeypatch.setattr(launcher, "_resolve_executable", lambda: "/cft")

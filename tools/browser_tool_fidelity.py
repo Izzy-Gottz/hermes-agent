@@ -84,7 +84,7 @@ _BRAND_BY_BROWSER = {
 
 def fidelity_enabled() -> bool:
     """``browser.stealth_fidelity`` (default True). Any of false/0/no/off turns it off."""
-    from tools.browser_session_cloud import browser_cfg
+    from browser.session_cloud import browser_cfg
     return bool(browser_cfg(
         "stealth_fidelity", True,
         lambda v: True if v is None else str(v).strip().lower() not in ("false", "0", "no", "off")))
@@ -345,7 +345,7 @@ def virtual_display() -> Optional[Dict[str, float]]:
             return None
         return {"width": float(m.group(1)), "height": float(m.group(2)), "scale": float(m.group(3) or 1),
                 "top": 0.0, "bottom": 0.0, "depth": 24}
-    from tools.browser_session_cloud import browser_cfg
+    from browser.session_cloud import browser_cfg
     return browser_cfg("virtual_display", None, parse)
 
 

@@ -697,7 +697,7 @@ class TestRetirement:
         """The next message starts when this returns, so a tool still running here is a tool
         running beside the next turn."""
         from agent.transports.hermes_tool_bridge import BRIDGE_SOCKET_ENV, BRIDGE_TOKEN_ENV, bridge_hold
-        from tools.interrupt import is_stopped
+        from tools.context import is_stopped
 
         session = _session(fake_claude, expose_hermes_tools=True, tool_bridge_dispatch=lambda t, a: t)
         ended: dict = {}

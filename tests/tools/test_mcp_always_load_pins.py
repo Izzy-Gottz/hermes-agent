@@ -13,10 +13,10 @@ from unittest.mock import MagicMock
 import pytest
 
 from tools import tool_pins
-from tools.mcp_tool import MCPServerTask
+from tools.mcp.client import MCPServerTask
 from tools.mcp_tool_registration import (
     _cached_tools, _deregister_mcp_tool_all_scopes, _register_from_cache_sync, _register_server_tools)
-from tools.tool_search import (
+from tools.deferral import (
     BRIDGE_TOOL_NAMES, ToolSearchConfig, assemble_tool_defs, is_deferrable_tool_name, resolve_underlying_call)
 
 
@@ -151,8 +151,8 @@ def test_lazy_cache_start_honours_the_config_list():
         pinned = set(registered) & tool_pins.pinned()
         assert [n for n in pinned] == [_by_suffix(registered, "GMAIL_FETCH_EMAILS")]
     finally:
-        from tools.mcp_tool_common import _core
-        from tools.mcp_tool_scope import _server_key
+        from tools.mcp.common import _core
+        from tools.mcp.scope import _server_key
         for n in registered:
             _deregister_mcp_tool_all_scopes("pinprobe_lazy", n)
         key = _server_key("pinprobe_lazy")

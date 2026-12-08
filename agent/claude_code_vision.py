@@ -81,7 +81,7 @@ def _spawn_env() -> dict:
     tests/agent/test_subprocess_env_guard.py can see it; ``scrub_secrets=False``
     keeps the exact inherited environment this lane always had — the CLI's
     own login lives in it."""
-    from tools.environments.local import build_subprocess_env
+    from terminal_backends.local import build_subprocess_env
     return build_subprocess_env(scrub_secrets=False, inherit_profile_home=False)
 
 

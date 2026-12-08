@@ -1,10 +1,10 @@
-"""computer_use approval is the shared ``tools.approval`` gate — no private grant store.
+"""computer_use approval is the shared ``approval.gate`` gate — no private grant store.
 
 Two contracts:
 
 * Moe fork: with NO callback wired (neither computer_use's nor the per-thread CLI one) the action runs —
   Moe's own pre_tool_call gate sits one layer out. Upstream refuses here; see the first test.
-* A grant answered through computer_use lives in ``tools.approval``'s store under computer_use's own scope key,
+* A grant answered through computer_use lives in ``approval.gate``'s store under computer_use's own scope key,
   so ``is_approved`` sees it and ``clear_session`` retires it like any terminal pattern.
 
 A leaked callback still poisons later tests (a raising one becomes deny, a blocking one hangs), so the autouse
@@ -54,7 +54,7 @@ def _install_backend(cu_tool, monkeypatch):
 @pytest.fixture
 def _nobody_to_ask(monkeypatch):
     """No interactive CLI, no gateway, no per-thread terminal callback, yolo off."""
-    from tools import approval
+    from approval import gate as approval
 
     for name in ("HERMES_INTERACTIVE", "HERMES_GATEWAY_SESSION", "HERMES_EXEC_ASK", "HERMES_YOLO_MODE"):
         monkeypatch.delenv(name, raising=False)
@@ -79,7 +79,7 @@ def test_no_callback_allows_because_the_gate_is_one_layer_out(_nobody_to_ask, mo
 
 def test_a_wired_cli_callback_that_denies_is_obeyed(_nobody_to_ask, monkeypatch):
     """The short-circuit is only for 'nobody wired': a per-thread CLI callback answering deny refuses."""
-    from tools import approval
+    from approval import gate as approval
     from tools.computer_use import tool as cu_tool
 
     monkeypatch.setenv("HERMES_INTERACTIVE", "1")

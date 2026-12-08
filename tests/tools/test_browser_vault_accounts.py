@@ -130,7 +130,7 @@ class TabsSupervisor:
     a stale indiehackers.com tab first, the fazier.com page the model was on second)."""
 
     def __new__(cls, tabs):
-        from tools.browser_supervisor import CDPSupervisor
+        from browser.supervisor import CDPSupervisor
 
         class _Sup(CDPSupervisor):
             async def _cdp(self, method, params=None, *, session_id=None, timeout=10.0):

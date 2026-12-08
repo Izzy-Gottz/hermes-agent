@@ -2,7 +2,7 @@
 
 import pytest
 
-from tools.environments.local import _make_run_env
+from terminal_backends.local import _make_run_env
 
 
 @pytest.mark.parametrize("name", ["COMPOSIO_API_KEY", "CAPSOLVER_API_KEY", "NOPECHA_API_KEY"])

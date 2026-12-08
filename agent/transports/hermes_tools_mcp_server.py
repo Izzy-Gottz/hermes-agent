@@ -88,7 +88,7 @@ import os
 import re
 import sys
 import threading
-from typing import Any, Callable, Optional
+from typing import Annotated, Any, Callable, Optional
 
 logger = logging.getLogger(__name__)
 
@@ -135,15 +135,10 @@ def tool_use_id_of(context: Any) -> str:
 
 
 def _signature_from_schema(schema: dict | None) -> tuple[inspect.Signature, dict[str, type]]:
-    """Build a Python function signature and annotations from a JSON schema.
+    """KEYWORD_ONLY signature + annotations from a JSON schema (optional params default to None)."""
+    # Here, not at module top: the CLI imports this module for a constant and must not load pydantic.
+    from pydantic import Field
 
-    Args:
-        schema: JSON Schema dict with "properties" and "required" keys.
-
-    Returns:
-        (signature, annotations_dict) where signature has KEYWORD_ONLY params
-        and annotations maps param names to Python types.
-    """
     props = (schema or {}).get("properties") or {}
     required = set((schema or {}).get("required") or [])
     params, annots = [], {}
@@ -161,11 +156,12 @@ def _signature_from_schema(schema: dict | None) -> tuple[inspect.Signature, dict
             logger.debug("parameter %r cannot be a Python parameter name — omitted from the signature", pname)
             continue
         py = _JSON_TO_PY.get((pspec or {}).get("type"), Any)
-        ann, default = (
-            (py, inspect.Parameter.empty)
-            if pname in required
-            else (Optional[py], None)
-        )
+        ann, default = (py, inspect.Parameter.empty) if pname in required else (Optional[py], None)
+        # The SDK lists only what the annotation carries. Description, default, enum, limits and
+        # item shape ride as schema text, never as a check: the Hermes handler applies its limits.
+        advertised = {key: value for key, value in (pspec or {}).items() if key != "type"}
+        if advertised:
+            ann = Annotated[ann, Field(json_schema_extra=advertised)]
         annots[pname] = ann
         params.append(
             inspect.Parameter(
@@ -177,14 +173,14 @@ def _signature_from_schema(schema: dict | None) -> tuple[inspect.Signature, dict
 
 
 # Tools we expose. Each name MUST match a registered Hermes tool that
-# `model_tools.handle_function_call()` can dispatch.
+# `tools.calls.handle_function_call()` can dispatch.
 #
 # What we deliberately DO NOT expose:
 #   - terminal / shell / read_file / write_file / patch / search_files /
 #     process — codex's built-ins cover these and approval routes through
 #     codex's own UI.
 #   - delegate_task / memory / session_search / todo — `_AGENT_LOOP_TOOLS`
-#     in Hermes (model_tools.py). They require the running AIAgent to
+#     in Hermes (tools/calls.py). They require the running AIAgent to
 #     dispatch (mid-loop state), which this process does not have. Under
 #     claude_code they are offered anyway and forwarded to the process that
 #     does, over the tool bridge (see AGENT_LOOP_TOOLS below); codex has no
@@ -258,7 +254,7 @@ def discover_external_mcp_servers() -> list[str]:
     being served.
     """
     try:
-        from tools.mcp_tool_discovery import discover_mcp_tools
+        from tools.mcp.discovery import discover_mcp_tools
     except Exception:
         logger.debug("MCP client support unavailable — no external servers", exc_info=True)
         return []
@@ -558,10 +554,8 @@ def _build_server(profile: Optional[str] = None) -> Any:
         ) from exc
 
     # Discover Hermes tools so dispatch works.
-    from model_tools import (
-        get_tool_definitions,
-        handle_function_call,
-    )
+    from tools.schemas import get_tool_definitions
+    from tools.calls import handle_function_call
 
     from agent.transports.hermes_tool_bridge import (
         BridgeError, bridge_hold, bridged_tool_names, call_bridged_tool,
@@ -727,10 +721,10 @@ def _build_server(profile: Optional[str] = None) -> Any:
                     from tools.approval_human_wait import bound_tool_use
                     with bridge_hold() as hold, bound_tool_use(tool_use_id):
                         if hold.stopped:
-                            from tools.interrupt import NOT_STARTED_STOPPED
+                            from tools.context import NOT_STARTED_STOPPED
                             return json.dumps({"error": NOT_STARTED_STOPPED, "tool": tool_name})
                         if hold.unheld:
-                            from tools.interrupt import NOT_STARTED_UNREACHABLE
+                            from tools.context import NOT_STARTED_UNREACHABLE
                             return json.dumps({"error": NOT_STARTED_UNREACHABLE, "tool": tool_name})
                         return to_mcp_content(handle_function_call(tool_name, args or {}))
                 except BridgeError as exc:
@@ -825,7 +819,7 @@ def end_commands_with_this_process() -> None:
     def _end(signum, frame):
         signal.signal(signum, signal.SIG_DFL)
         try:
-            from tools.environments.base import kill_live_foreground_processes
+            from terminal_backends.environment import kill_live_foreground_processes
             kill_live_foreground_processes(now=True)
         finally:
             os.kill(os.getpid(), signum)

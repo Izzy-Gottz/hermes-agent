@@ -13,7 +13,7 @@ from tests.tools.test_delegate_continue import _completion, _parent, _ScriptedMo
 from tests.tools.test_delegate_continue import _empty_completion_queue  # noqa: F401  (autouse)
 from tests.tools.test_delegate_resumable import _db_rows
 from tests.waiting import wait_until
-from tools import async_delegation as ad
+from agent.subagents import background as ad
 
 
 @pytest.fixture(autouse=True)
@@ -52,7 +52,7 @@ class _WorksUntilStopped(_ScriptedModel):
 
 
 def _start(parent, *goals):
-    from tools.delegate_tool import delegate_task
+    from agent.subagents.spawn import delegate_task
     out = json.loads(delegate_task(tasks=[{"goal": g} for g in goals], background=True, parent_agent=parent))
     assert out.get("status") == "dispatched", out
     return out
@@ -112,7 +112,7 @@ def _shutdown(child):
 @pytest.mark.parametrize("ending, before", [
     (None, None), (_LIMITED, None), (None, _shutdown)], ids=["interrupted", "provider-limit", "gateway-shutdown"])
 def test_a_stopped_job_never_restarts_by_itself_and_continues_when_asked(ending, before):
-    from tools.delegate_tool import delegate_task
+    from agent.subagents.spawn import delegate_task
     from tools.delegate_tool_auto_resume import tick
 
     _enable(worktree_isolation=False)

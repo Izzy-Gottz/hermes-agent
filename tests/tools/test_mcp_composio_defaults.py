@@ -36,8 +36,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from tools import mcp_tool
-from tools import mcp_tool_handlers  # the handler moved here in the Sep 2026 upstream split
+from tools.mcp import client as mcp_tool
+from tools.mcp import handlers as mcp_tool_handlers  # the handler moved here in the Sep 2026 upstream split
 
 
 COMPOSIO_URL = "https://backend.composio.dev/tool_router/sess_fake/mcp"
@@ -105,7 +105,7 @@ def _server(url=COMPOSIO_URL, tools=None):
 def _registered_with_default_trust(monkeypatch):
     """Registration records a server's trust (``full`` when config sets none); these fakes skip
     registration, and a call with no record is now gated as untrusted."""
-    from tools.mcp_tool_scope import _server_key
+    from tools.mcp.scope import _server_key
     for name in ("composio", "other", "c", "stdio"):
         monkeypatch.setitem(mcp_tool._server_trust_levels, _server_key(name), mcp_tool._TRUST_FULL)
 

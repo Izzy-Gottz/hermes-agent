@@ -50,7 +50,7 @@ def _ledger_rows(*, since: float, session_ids: Sequence[str], owner_key: str) ->
     owner_key = str(owner_key or "").strip()
     if not ids and not owner_key:
         return []
-    from tools.async_delegation import _DB_LOCK, _ledger, _ledger_exists, require_ledger_owner
+    from agent.subagents.background import _DB_LOCK, _ledger, _ledger_exists, require_ledger_owner
     require_ledger_owner()
     if not _ledger_exists():
         return []
@@ -200,7 +200,7 @@ def _completion_text(rec: Dict[str, Any]) -> str:
 
 def _mark(delegation_id: str, via: str) -> bool:
     try:
-        from tools.async_delegation import mark_seen_by_model
+        from agent.subagents.background import mark_seen_by_model
         return mark_seen_by_model(delegation_id, via)
     except Exception:
         logger.debug("delegation recall: could not mark %s seen", delegation_id, exc_info=True)

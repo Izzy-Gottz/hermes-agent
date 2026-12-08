@@ -273,8 +273,8 @@ EXPECTED = {"code": "tcc_app_data", "owner": "app", "pane": "Privacy_AllFiles",
 def denied_chrome(darwin, tcc, tmp_path, monkeypatch):
     """Consented real-profile browsing whose Chrome dir is EPERM; nothing running, no cloud, no
     CDP override, and a browser-use CLI that must never run."""
-    from tools import browser_session as bs
-    from tools import browser_session_cloud as bt_cloud
+    from browser import session as bs
+    from browser import session_cloud as bt_cloud
     from tools import browser_tool_real_profile as bt_rp
     from tools import browser_use_cli as bu_cli
     src = _profile(darwin / "Chrome")
@@ -287,15 +287,15 @@ def denied_chrome(darwin, tcc, tmp_path, monkeypatch):
     monkeypatch.setattr("hermes_cli.browser_connect.real_profile_data_dir", lambda *a, **k: str(src))
     monkeypatch.setattr(bt_rp, "_terminate_orphaned_browsers_on_dir", lambda *a, **k: None)
     monkeypatch.setattr(bt_rp, "_surviving_chrome_cdp", lambda *a, **k: None)
-    monkeypatch.setattr("tools.browser_session_cdp.get_cdp_override", lambda *a, **k: "")
-    monkeypatch.setattr("tools.browser_session_cdp.get_cdp_override_raw", lambda *a, **k: "")
+    monkeypatch.setattr("browser.session_cdp.get_cdp_override", lambda *a, **k: "")
+    monkeypatch.setattr("browser.session_cdp.get_cdp_override_raw", lambda *a, **k: "")
     monkeypatch.setattr(bu_cli, "_find_cli", lambda: [str(cli)])
     bt_rp._real_profile_cdp_cache.clear()
     # A session another test file left cached (upstream's test_browser_vault does) would skip the
     # session creation whose failure this suite is about: start from none, put them back after.
     saved_sessions = dict(bs._active_sessions)
     bs._active_sessions.clear()
-    from tools.browser_supervisor import SUPERVISOR_REGISTRY  # ...and its CDP supervisors (console fast path)
+    from browser.supervisor import SUPERVISOR_REGISTRY  # ...and its CDP supervisors (console fast path)
     monkeypatch.setattr(SUPERVISOR_REGISTRY, "_by_task", {})
     tcc(src)
     yield src
@@ -340,7 +340,7 @@ def _via_claude_code_bridge(name, args, monkeypatch):
 def _session_layer(mp):
     """Upstream's session layer, which every local browser comes through (vault, handoff, a sidecar):
     it refuses with the fix code, never a signed-out browser of its own accord (ask, then continue)."""
-    from tools import browser_session
+    from browser import session as browser_session
     from tools.fix_reasons import as_tool_error
     try:
         info = browser_session.get_session_info("t-route")

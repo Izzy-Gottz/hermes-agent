@@ -45,6 +45,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any, Dict, Iterator, Optional
 
+from agent.vault_store import normalize_origin
 from tools.browser_vault_context import plugin_errors_as_refusal, saved_origins, snapshot_refusal, write_backend_code
 
 logger = logging.getLogger(__name__)
@@ -59,7 +60,7 @@ def _check_vault_available() -> bool:
     agent can offer to remember a login the first time it meets a form; hiding the tool until an item
     exists meant nobody ever discovered the feature. Deferral keeps that presence nearly free."""
     from agent.browser_page_registry import list_providers
-    from tools.browser_session_cdp import get_cdp_override_raw
+    from browser.session_cdp import get_cdp_override_raw
     from tools.browser_use_cli import browser_exec_available
     return bool(browser_exec_available() or get_cdp_override_raw() or list_providers())
 
@@ -246,13 +247,13 @@ def _ensure_supervisor(task_id: str):
     """The supervisor for ``task_id`` (browser_exec attaches one on every call), attaching one on demand to
     the task's session CDP endpoint when none is running. None when no endpoint is known; a fill then
     refuses rather than touching argv."""
-    from tools.browser_supervisor import SUPERVISOR_REGISTRY
+    from browser.supervisor import SUPERVISOR_REGISTRY
 
     supervisor = SUPERVISOR_REGISTRY.get(task_id)
     if supervisor is not None:
         return supervisor
-    from tools.browser_session import session_for_task
-    from tools.browser_session_cdp import get_dialog_policy_config, resolve_cdp_override
+    from browser.session import session_for_task
+    from browser.session_cdp import get_dialog_policy_config, resolve_cdp_override
 
     cdp_url = str(session_for_task(task_id).get("cdp_url") or "")
     if not cdp_url:
@@ -332,7 +333,7 @@ def _human_lease_refusal(task_id: str) -> Optional[dict[str, Any]]:
     from tools.browser_vault_preview import active_page
     if active_page() is not None or not _bot_desktop_browser_session(task_id):
         return None
-    from tools.bot_desktop import lease as _bd_lease
+    from bots.desktop import lease as _bd_lease
     try:
         _bd_lease.assert_agent_may_act()
     except _bd_lease.HumanHasControl as exc:
@@ -364,11 +365,16 @@ def _current_page_origin(task_id: str) -> Optional[str]:
         return None
 
 
-def _deep_probe(selector: str) -> str:
+def _deep_probe(selector: str, *, rendered: bool = True) -> str:
     """A JS expression truthy when ``selector`` matches in the document or any open shadow root (the
-    inspection and fill scripts reach shadow-root forms, so tab selection must too)."""
-    return ("((s) => { const w = (r) => r.querySelector(s) || Array.from(r.querySelectorAll('*'))"
-            ".some((e) => e.shadowRoot && w(e.shadowRoot)); return !!w(document); })(" + json.dumps(selector) + ")")
+    inspection and fill scripts reach shadow-root forms, so tab selection must too). With ``rendered``
+    only a control the fill could use counts, by the inspection script's own visibility test: a tab
+    whose password box sits in a hidden container (an earlier step of the flow) is not a login tab."""
+    shown = ("(e) => { const st = getComputedStyle(e); return st.display !== 'none' && st.visibility !== 'hidden'"
+             " && e.getClientRects().length !== 0; }") if rendered else "() => true"
+    return ("((s, shown) => { const w = (r) => Array.from(r.querySelectorAll(s)).some(shown) || "
+            "Array.from(r.querySelectorAll('*')).some((e) => e.shadowRoot && w(e.shadowRoot)); return w(document); })("
+            + json.dumps(selector) + ", " + shown + ")")
 
 
 # Per kind: a JS probe that is truthy on a tab holding the form this kind fills.
@@ -379,8 +385,9 @@ _TAB_PROBES = {
 }
 # Input.insertText types into whatever holds focus, and a frame on the page (another origin, its own
 # process) can take focus between the focus check and the keystroke. Such a page gets the JS write,
-# which addresses the stamped control itself; the focus check refuses a frame that appears later.
-_FRAME_PROBE = _deep_probe("iframe, frame, object, embed")
+# which addresses the stamped control itself; the focus check refuses a frame that appears later. A
+# hidden frame counts too: refusing the keystroke there costs nothing.
+_FRAME_PROBE = _deep_probe("iframe, frame, object, embed", rendered=False)
 
 
 class _PageBindingRefused(Exception):
@@ -414,7 +421,7 @@ def _origin_of(url: str) -> Optional[str]:
         return None
 
 
-def _focus_bound_origin(task_id: str, origin: str, kind: str) -> Optional[_CheckedPage]:
+def _focus_bound_origin(task_id: str, origins: str | tuple[str, ...], kind: str) -> Optional[_CheckedPage]:
     """Point the supervisor's page session at the tab a ``kind`` form is on, and return its origin with the
     session ``focus_page`` attached (None: nothing was focused; the caller checks the current page).
     A plugin page backend's current page IS the tab the agent drove, so there is nothing to focus.
@@ -427,7 +434,9 @@ def _focus_bound_origin(task_id: str, origin: str, kind: str) -> Optional[_Check
        is never bound to some other tab because this one lacks a password box;
     2. with ``origin`` pinned, a tab on exactly that origin holding the form;
     3. with nothing pinned, the one origin whose tabs hold the form. Tabs of several origins with a
-       form: :class:`_PageBindingRefused` (``ambiguous_page``) -- the caller must name the ``url``."""
+       form: :class:`_PageBindingRefused` (``ambiguous_page``) -- the caller must name the ``url``.
+
+    ``origins`` may be a tuple (an item saved for several sites): every one of them is pinned at once."""
     if _page_backend(task_id) is not None:
         return None
     try:
@@ -436,21 +445,23 @@ def _focus_bound_origin(task_id: str, origin: str, kind: str) -> Optional[_Check
         supervisor = None
     if supervisor is None:
         return None
+    wanted = (origins,) if isinstance(origins, str) else tuple(origins)
+    pinned = origins if isinstance(origins, str) else ""
 
     def checked(focused: dict[str, Any]) -> _CheckedPage:
-        return _CheckedPage(origin or _origin_of(str(focused.get("url") or "")) or "", focused.get("session_id"))
+        return _CheckedPage(pinned or _origin_of(str(focused.get("url") or "")) or "", focused.get("session_id"))
 
     accept = _TAB_PROBES.get(kind)
     tab = _harness_tab(task_id)
     if tab:
         tab_origin = _origin_of(str(tab.get("url") or ""))
-        if not origin or tab_origin == origin:
+        if "" in wanted or tab_origin in wanted:
             for probe in (accept, None):
-                focused = supervisor.focus_page(origin, accept=probe, target_id=str(tab["targetId"]))
+                focused = supervisor.focus_page(origins, accept=probe, target_id=str(tab["targetId"]))
                 if focused.get("ok"):
                     return checked(focused)
             # the harness's tab is gone: fall through to a search
-    focused = supervisor.focus_page(origin, accept=accept)
+    focused = supervisor.focus_page(origins, accept=accept)
     if focused.get("ok"):
         return checked(focused)
     if focused.get("ambiguous"):
@@ -478,6 +489,29 @@ def _current_page_check(task_id: str) -> Optional[_CheckedPage]:
     return _CheckedPage(origin, session, page) if origin else None
 
 
+def _unreadable_page_refusal(task_id: str, no_page_error: str) -> dict[str, Any]:
+    """The refusal when no page origin could be read: why, when the browser itself is the cause.
+
+    A browser the vault cannot reach (no CDP endpoint, e.g. a direct Browser Use Cloud session) or
+    cannot read (Lightpanda, whose single page the supervisor never binds) would otherwise be told to
+    open a login page that is already open. ``no_page_error`` is the text when the browser is fine, and
+    when no browser is open yet (no session record): then no page is open either."""
+    if _page_backend(task_id) is None:
+        # health: allow PLC0415 -- browser.session loads the config module; tool registration imports this file
+        from browser.session import session_for_task
+        session = session_for_task(task_id)
+        if (session.get("features") or {}).get("lightpanda"):
+            return {"success": False, "error_type": "engine_unsupported",
+                    "error": ("browser_vault cannot read or fill pages on the Lightpanda engine. Set "
+                              "browser.engine to auto (Chromium) to use saved logins.")}
+        if session and _ensure_supervisor(task_id) is None:
+            return {"success": False, "error_type": "supervisor_required",
+                    "error": ("browser_vault needs a browser it reaches over CDP, and this session's browser "
+                              "exposes none (a direct Browser Use Cloud session, for example). Use the local "
+                              "browser, `/browser connect`, or a browser provider with a CDP endpoint.")}
+    return {"success": False, "error": no_page_error}
+
+
 def _bound_page_origin(task_id: str, meta: Any, probe_kind: str) -> _CheckedPage | dict[str, Any]:
     """The origin guard every fill of a stored secret (password, one-time code, card, address) passes
     BEFORE the backend resolves any value: the checked page (origin + the session it was checked on)
@@ -490,14 +524,15 @@ def _bound_page_origin(task_id: str, meta: Any, probe_kind: str) -> _CheckedPage
         return {"success": False, "error_type": "no_origin",
                 "error": f"Vault item {meta.id!r} has no bound origin; {meta.kind} items are filled only on "
                          "the site they were saved for."}
+    # One call over every saved origin, so the tab browser_exec drives wins on whichever of them it is on.
+    origins = allowed[0] if len(allowed) == 1 else tuple(allowed)
     try:
-        page = next((p for p in (_focus_bound_origin(task_id, c, probe_kind) for c in allowed) if p), None)
+        page = _focus_bound_origin(task_id, origins, probe_kind)
     except _PageBindingRefused as refused:
         return refused.as_dict()
     page = page or _current_page_check(task_id)
     if page is None:
-        return {"success": False,
-                "error": "Could not determine the current page origin. Navigate to the login page first."}
+        return _unreadable_page_refusal(task_id, "Could not determine the current page origin. Navigate to the login page first.")
     if page.origin not in allowed:
         return {"success": False, "error_type": "origin_mismatch",
                 "error": (f"Refused: current page origin ({page.origin}) does not match the vault item's bound "
@@ -609,11 +644,19 @@ def browser_vault_list() -> str:
     return json.dumps(out, ensure_ascii=False)
 
 
+def _prompt_unavailable(kind: str, fallback: str) -> str:
+    """No surface answered a vault prompt (no client attached, a client without the card, a timeout).
+    That is not a user decline, so the agent must not be told the user declined or not to ask again."""
+    return json.dumps({"success": False, "error_type": "prompt_unavailable",
+                       "error": (f"No client answered the {kind} prompt (none is attached, it cannot show the card, "
+                                 f"or nobody responded in time). Tell the user to {fallback}.")})
+
+
 def browser_vault_unlock(backend_name: str) -> str:
     """Ask the user (via the surface's masked prompt, or the host's own prompt program when the person is
     at the Mac) to unlock an external manager for this session."""
     from agent.vault_backends import enabled_backends
-    from agent.vault_backends.unlock import resolve_unlock_prompt
+    from agent.vault_backends.unlock import VaultPromptUnavailable, resolve_unlock_prompt
 
     backend = next((b for b in enabled_backends() if b.name == backend_name and b.needs_unlock), None)
     if backend is None:
@@ -626,7 +669,11 @@ def browser_vault_unlock(backend_name: str) -> str:
                            "error": (f"{backend.display_name} is locked, and nobody can be asked for its master password "
                                      f"right now ({why or 'no one is at the Mac'}). Tell the person it needs unlocking "
                                      "when they are back. " + _NEVER_IN_CHAT)})
-    master = prompt(backend.name, backend.display_name) or ""
+    try:
+        master = prompt(backend.name, backend.display_name) or ""
+    except VaultPromptUnavailable:
+        return _prompt_unavailable("unlock", f"unlock {backend.display_name} from an interactive Hermes session "
+                                             "or the Desktop app first")
     if not master:
         return json.dumps({"success": False, "error_type": "unlock_cancelled",
                            "error": f"The user declined to unlock {backend.display_name}."})
@@ -813,7 +860,7 @@ def _generate_signup_on_page(task_id: str, origin: str, nonce: str, *, label: st
 def _save_from_person(task_id: str, origin: str, *, label: str, username: str) -> str:
     """The person types the login into their surface's masked prompt (or the host's pop-up); it is
     stored bound to ``origin`` and the password filled. The values never enter the conversation."""
-    from agent.vault_backends.unlock import resolve_save_login_prompt
+    from agent.vault_backends.unlock import VaultPromptUnavailable, resolve_save_login_prompt
     from agent.vault_store import get_vault_store
 
     host = origin.split("://", 1)[-1]
@@ -827,7 +874,10 @@ def _save_from_person(task_id: str, origin: str, *, label: str, username: str) -
         return json.dumps({"success": False, "error_type": "prompt_unavailable", "outcome": "needs_person",
                            "error": (f"The person cannot be asked for the login for {host} right now ({why or 'no prompt here'}). "
                                      f"They can add it in {_manage_place()}; then call this again. " + _NEVER_IN_CHAT)})
-    answer = prompt(origin, host)  # the prompt names the site by host: the user recognises URLs, not agent labels
+    try:
+        answer = prompt(origin, host)  # the prompt names the site by host: the user recognises URLs, not agent labels
+    except VaultPromptUnavailable:
+        return _prompt_unavailable("save-login", f"add it in {_manage_place()}")
     if not answer or not answer.get("password") or not answer.get("identifier"):
         if answer:
             answer.clear()
@@ -1278,7 +1328,7 @@ def _code_page(task_id: str, url: str, absent: str, meta: Any = None) -> _Checke
     except _PageBindingRefused as refused:
         return refused.as_dict()
     if page is None:
-        return {"success": False, "error": absent}
+        return _unreadable_page_refusal(task_id, absent)
     if expected and page.origin != expected:
         return {"success": False, "error_type": "origin_mismatch",
                 "error": f"Refused: the open page is on {page.origin}, not {expected}. Nothing was typed."}
@@ -1296,7 +1346,7 @@ def _enter_code_on_page(backend: Any, handle: str, meta: Any, origin: str, effec
     """Inspect the pinned page for its code field (stamping under ``nonce``) and write the code: the one the
     person stated, else minted, else from their mail, else asked of them."""
     from agent.redact import register_vault_redaction_value
-    from agent.vault_backends.unlock import resolve_code_prompt
+    from agent.vault_backends.unlock import VaultPromptUnavailable, resolve_code_prompt
     from agent.vault_login_classifier import build_fill_js, build_otp_fills, classify_otp_controls
 
     site = origin.split("://", 1)[-1]
@@ -1378,7 +1428,11 @@ def _enter_code_on_page(backend: Any, handle: str, meta: Any, origin: str, effec
                                "error": (f"{mail_note}{site} asks for a one-time code and the person cannot be asked here "
                                          f"({prompt_why or 'no prompt on this surface'}). Ask them to type it into the page "
                                          "themselves (browser_handoff brings it up in front of them). Never ask for it in chat.")})
-        code = (prompt(site, "") or "").strip().replace(" ", "").replace("-", "")
+        try:
+            code = (prompt(site, "") or "").strip().replace(" ", "").replace("-", "")
+        except VaultPromptUnavailable:
+            return _prompt_unavailable("one-time-code", "enter the code on the page themselves "
+                                                        "(browser_handoff brings it up in front of them)")
         if not code:
             return json.dumps({"success": False, "error_type": "code_declined",
                                "error": "The user did not enter a code. Do not ask again this turn."})
@@ -1480,7 +1534,7 @@ def _enter_passcode_on_page(task_id: str, origin: str, nonce: str, *, handle: st
     """:func:`_enter_passcode` on the pinned page. The saved passcode and the person's window both answer
     for ``origin``; the write asserts it again in the page."""
     from agent.redact import register_vault_redaction_value
-    from agent.vault_backends.unlock import resolve_code_prompt
+    from agent.vault_backends.unlock import VaultPromptUnavailable, resolve_code_prompt
     from agent.vault_login_classifier import build_fill_js, build_passcode_fills, classify_passcode_controls
 
     site = origin.split("://", 1)[-1]
@@ -1520,7 +1574,11 @@ def _enter_passcode_on_page(task_id: str, origin: str, nonce: str, *, handle: st
                                "error": (f"{site} asks for the person's passcode and Moe's window cannot be put in front "
                                          f"of them here ({prompt_why or 'no prompt on this surface'}). Call "
                                          "browser_handoff so they can type it into the page themselves. " + _PASSCODE_NEVER)})
-        passcode = (prompt(site, message) or "").strip().replace(" ", "")
+        try:
+            passcode = (prompt(site, message) or "").strip().replace(" ", "")
+        except VaultPromptUnavailable:
+            return _prompt_unavailable("passcode", "type it into the page themselves (browser_handoff brings it "
+                                                   "up in front of them)")
         where = "person_prompt"
         if not passcode:
             return json.dumps({"success": False, "error_type": "passcode_declined",
@@ -2111,7 +2169,7 @@ def _confirm_payment_fill(label: str, origin: str) -> bool:
     """Human confirmation before a card is written into a page: a prompt injection that reaches a checkout
     must not be able to spend. Routes through the approval surface of the active session (gateway button
     round-trip or CLI panel); headless sessions cannot confirm and the fill is refused."""
-    from tools.approval_prompt import request_elicitation_consent
+    from approval.prompt import request_elicitation_consent
 
     return request_elicitation_consent(
         f"Fill payment card '{label}' on {origin}",
@@ -2325,7 +2383,7 @@ BROWSER_VAULT_ENTER_CODE_SCHEMA = {
 
 
 def _bot_desktop_browser_session(task_id: Optional[str]) -> bool:
-    from tools.browser_session import session_for_task, shares_bot_desktop_browser
+    from browser.session import session_for_task, shares_bot_desktop_browser
     return shares_bot_desktop_browser(session_for_task(task_id))
 
 
@@ -2337,7 +2395,7 @@ def _fenced_page_op(task_id: Optional[str], fn) -> str:
     One exception: removing an operation's own stamps (``_stamps_removed``) still runs after a
     takeover. It reads and writes no value, moves no focus and fires no event, and the stamps carry
     a per-operation name that nothing else would ever remove."""
-    from tools.browser_session import run_fenced, session_for_task
+    from browser.session import run_fenced, session_for_task
 
     res = run_fenced(session_for_task(task_id), lambda: {"raw": fn()})
     return res["raw"] if "raw" in res else json.dumps(res)

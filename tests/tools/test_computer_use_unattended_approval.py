@@ -43,7 +43,7 @@ class Backend:
 
 @pytest.fixture
 def backend(monkeypatch):
-    from tools import approval
+    from approval import gate as approval
     from tools.computer_use import tool
 
     for name in ("HERMES_INTERACTIVE", "HERMES_GATEWAY_SESSION", "HERMES_EXEC_ASK", "HERMES_YOLO_MODE",
@@ -86,7 +86,7 @@ def _enter(mode, monkeypatch):
         assert env
         for name, value in env.items():
             monkeypatch.setenv(name, value)
-    from tools.approval_context import _no_user_can_answer
+    from approval.context import _no_user_can_answer
     assert _no_user_can_answer()  # the mode is really the unattended one
 
 
@@ -174,7 +174,7 @@ def test_a_session_grant_for_one_menu_item_does_not_cover_another(backend, hook,
     "rm -rf ~/Documents",
 ])
 def test_the_allowance_does_not_reach_terminal_commands(mode, command, backend, monkeypatch):
-    from tools.approval import check_all_command_guards
+    from approval.gate import check_all_command_guards
 
     _enter(mode, monkeypatch)
     _call(CALLS["click"])  # an allowed desktop action must not open the terminal either
@@ -184,8 +184,8 @@ def test_the_allowance_does_not_reach_terminal_commands(mode, command, backend, 
 
 @every_mode
 def test_a_denied_command_stays_denied(mode, backend, monkeypatch):
-    from tools import approval_context
-    from tools.approval import check_all_command_guards
+    from approval import context as approval_context
+    from approval.gate import check_all_command_guards
 
     _enter(mode, monkeypatch)
     monkeypatch.setattr(approval_context, "_get_approval_config", lambda: {"deny": ["echo forbidden*"]})

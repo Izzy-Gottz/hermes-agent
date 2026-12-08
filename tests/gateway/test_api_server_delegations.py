@@ -8,7 +8,7 @@ from aiohttp.test_utils import TestClient, TestServer
 
 from gateway.config import PlatformConfig
 from gateway.platforms.api_server import APIServerAdapter
-from tools import async_delegation as ad
+from agent.subagents import background as ad
 
 KEY = "sk-delegation-stop-key-0123456789"
 AUTH = {"Authorization": f"Bearer {KEY}"}

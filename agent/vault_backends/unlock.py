@@ -30,6 +30,7 @@ _IDLE_TTL_S = 30 * 60
 
 _callback_tls = threading.local()
 
+# Every prompt below raises VaultPromptUnavailable when no one answered it (see the class).
 UnlockPrompt = Callable[[str, str], str]  # (backend_name, display_name) -> master password ("" = cancelled)
 # (origin, site label) -> {"identifier": str, "password": str} or None when the user declines. The
 # surface owns the masked fields; the tool stores the answer in the local vault and fills at once.
@@ -58,6 +59,12 @@ def get_code_prompt_callback() -> Optional[CodePrompt]:
     return getattr(_callback_tls, "code", None)
 
 
+class VaultPromptUnavailable(Exception):
+    """Any vault prompt (unlock, save login, one-time code) raises this when nobody answered it: no
+    client attached, a client without the card (an error response), a timeout. An answered decline stays
+    ``""`` / ``None``, so the tool never blames the user for a prompt they never saw or never answered."""
+
+
 def set_save_login_prompt_callback(cb: Optional[SaveLoginPrompt]) -> None:
     """Register the surface's "save this login" prompt (identifier + masked password), per thread."""
     _callback_tls.save_login = cb
@@ -83,7 +90,7 @@ def set_current_session_id(session_id: Optional[str]) -> None:
 
 
 def get_current_session_id() -> Optional[str]:
-    """The session bound on this thread (``tools.thread_context`` carries it to tool workers)."""
+    """The session bound on this thread (``tools.context`` carries it to tool workers)."""
     return getattr(_current_session_tls, "sid", None)
 
 
@@ -252,7 +259,7 @@ _CALLBACK_GETTERS = {"unlock": lambda: get_unlock_prompt_callback(), "login": la
 def _in_process_prompt_ok(kind: str) -> bool:
     """A surface in THIS process installed the prompt for ``kind``, and the context is one a human
     can answer (not cron, webhook, api_server or -q). An unknown kind is never answerable."""
-    from tools.approval_context import _no_user_can_answer
+    from approval.context import _no_user_can_answer
     if _no_user_can_answer():
         return False
     getter = _CALLBACK_GETTERS.get(kind)
@@ -270,7 +277,7 @@ def can_prompt_here(prompt: Optional[Callable | str] = None) -> bool:
       this Mac. None means ``unlock``: a surface that can only take a code cannot take a master
       password."""
     if callable(prompt):
-        from tools.approval_context import _no_user_can_answer
+        from approval.context import _no_user_can_answer
         return not _no_user_can_answer()
     if _in_process_prompt_ok(prompt or "unlock"):
         return True

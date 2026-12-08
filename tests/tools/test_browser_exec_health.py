@@ -280,13 +280,13 @@ class TestDialogs:
         only beside browser_exec with a static CDP URL (``/browser connect``). Every other browser_exec
         browser has no tool that could answer a held dialog."""
         monkeypatch.setattr("tools.browser_use_cli.browser_exec_available", lambda: True)
-        monkeypatch.setattr("tools.browser_session_cdp.get_cdp_override_raw", lambda: "http://127.0.0.1:9222")
+        monkeypatch.setattr("browser.session_cdp.get_cdp_override_raw", lambda: "http://127.0.0.1:9222")
         assert health._dialog_tool_available() is True
-        monkeypatch.setattr("tools.browser_session_cdp.get_cdp_override_raw", lambda: "")
+        monkeypatch.setattr("browser.session_cdp.get_cdp_override_raw", lambda: "")
         assert health._dialog_tool_available() is False
 
     def _supervisor(self, policy):
-        from tools.browser_supervisor import CDPSupervisor
+        from browser.supervisor import CDPSupervisor
         return CDPSupervisor(task_id="t16", cdp_url="ws://127.0.0.1:9/x", dialog_policy=policy, dialog_timeout_s=300)
 
     def test_attach_passes_the_exec_policy_and_corrects_a_running_supervisor(self, monkeypatch):
@@ -310,7 +310,7 @@ class TestDialogs:
     def test_a_bridge_dialog_is_released_at_once_and_reported(self, monkeypatch):
         """End to end on the supervisor: the page's confirm() is answered now, not in 300 s, and the
         browser_exec result says so."""
-        from tools import browser_supervisor
+        from browser import supervisor as browser_supervisor
         monkeypatch.setattr(health, "_dialog_tool_available", lambda: False)
         sup = self._supervisor(health.exec_dialog_policy("must_respond"))
         responded = []
@@ -336,7 +336,7 @@ class TestDialogs:
         assert "dismissed automatically" in result["dialog_note"]
 
     def test_an_open_dialog_is_reported_too(self, monkeypatch):
-        from tools import browser_supervisor
+        from browser import supervisor as browser_supervisor
         sup = self._supervisor("must_respond")
 
         async def page_calls_alert():

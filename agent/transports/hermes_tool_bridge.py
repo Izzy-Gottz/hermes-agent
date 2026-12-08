@@ -79,7 +79,7 @@ import threading
 import time
 from typing import Any, Callable, Optional
 
-from tools.interrupt import NOT_STARTED_STOPPED
+from tools.context import NOT_STARTED_STOPPED
 
 #: Sent down a hold to stop the call behind it. Nothing else is ever sent after the reply.
 _STOP_LINE = b'{"op": "stop"}\n'
@@ -1048,7 +1048,7 @@ class bridge_hold:
 
     def _watch(self, conn: socket.socket) -> None:
         """Stop this call when the parent says so, or when the parent is gone and nobody can."""
-        from tools.interrupt import set_interrupt
+        from tools.context import set_interrupt
         with contextlib.suppress(OSError):
             conn.recv(64)  # the only thing sent down a hold is Stop; b"" is the parent closing
         with self._state_lock:
@@ -1100,7 +1100,7 @@ class bridge_hold:
             self._done = True  # from here the watcher can no longer stop this thread's next call
             stopped = self._tid is not None and self.stopped
         if stopped:
-            from tools.interrupt import set_interrupt
+            from tools.context import set_interrupt
             set_interrupt(False, self._tid)
         if conn is not None:
             with contextlib.suppress(OSError):

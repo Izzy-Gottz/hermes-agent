@@ -313,7 +313,7 @@ def test_where_chrome_points_the_harness_at_the_bridge_and_nowhere_else(tmp_path
 @pytest.mark.parametrize("where, recorded", [("chrome", []), ("own", ["T-1"])])
 def test_only_moes_own_browser_moves_the_vaults_driven_tab(where, recorded, tmp_path, cli, monkeypatch):
     """The Chrome lane carries BU_CDP_WS too; recording its tab would re-point a later browser_vault fill."""
-    from tools import browser_supervisor
+    from browser import supervisor as browser_supervisor
     _write_bridge(tmp_path)
     seen = []
 
@@ -575,7 +575,7 @@ def _presence_in_child(detached: bool):
         return {}
 
     import types
-    from tools import async_delegation
+    from agent.subagents import background as async_delegation
 
     def fake_registry(*, runner, **_kw):
         # The async registry runs the unit's runner later, on its own thread: whatever _dispatch_unit

@@ -15,7 +15,7 @@ import pytest
 
 import hermes_cli.browser_connect as bc
 from tests.tools.test_browser_real_profile import TestRealProfileCdpLaunch as _Launch, _FakeChrome
-from tools import browser_session_cloud as bt_cloud
+from browser import session_cloud as bt_cloud
 from tools import browser_tool_real_profile as bt_real_profile
 
 DRIVEN = "/opt/data/.agent-browser/browsers/chrome-153.0.8010.47/chrome-linux64/chrome"

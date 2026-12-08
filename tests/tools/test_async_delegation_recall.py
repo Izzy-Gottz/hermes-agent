@@ -18,7 +18,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from tools import async_delegation as ad
+from agent.subagents import background as ad
 from tools import async_delegation_recall as recall
 
 SESSION = "eb88d002-3c5b-f5a3-b635-524a5a255810"
@@ -147,8 +147,8 @@ def _parent(session_id=SESSION):
 
 
 def _list(monkeypatch, session_id, owner=OWNER):
-    from tools import delegate_tool_registry as reg
-    import tools.approval_context as ac
+    from agent.subagents import registry as reg
+    import approval.context as ac
     monkeypatch.setattr(ac, "get_current_session_key", lambda default="": owner)
     return json.loads(reg._handle_control_action("list", None, None, _parent(session_id)))
 
@@ -186,8 +186,8 @@ class TestTruthfulList:
         assert "other_conversations" not in out
 
     def test_result_reads_it_in_full_and_counts_as_seen(self, monkeypatch):
-        from tools import delegate_tool_registry as reg
-        import tools.approval_context as ac
+        from agent.subagents import registry as reg
+        import approval.context as ac
         _finished("deleg_a")
         _hand_to_plugin("deleg_a")
         monkeypatch.setattr(ac, "get_current_session_key", lambda default="": OWNER)

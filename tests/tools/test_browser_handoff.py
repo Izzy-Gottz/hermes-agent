@@ -773,7 +773,7 @@ class TestHandoff:
     @staticmethod
     def _host(monkeypatch, platform, kept, real=True):
         from tools import browser_handoff_tool as bh
-        from tools import browser_session_cloud as cloud
+        from browser import session_cloud as cloud
         monkeypatch.setattr(bh.sys, "platform", platform)
         monkeypatch.setattr(cloud, "use_real_profile", lambda: real)
         monkeypatch.setattr(cloud, "use_kept_profile", lambda: kept)
@@ -1353,7 +1353,7 @@ class TestShowToPerson:
 
     def test_while_shown_a_relaunch_stays_headed_and_hand_back_restores_headless(self, rp, monkeypatch):
         rp, _ = rp
-        monkeypatch.setattr("tools.browser_session_cloud.is_headed_mode", lambda: False)
+        monkeypatch.setattr("browser.session_cloud.is_headed_mode", lambda: False)
         rp.show_to_person()
         assert rp._driven_browser_headless() is False
         rp.hand_back()

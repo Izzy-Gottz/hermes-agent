@@ -138,7 +138,7 @@ async def augment(server: Any, listed: List[Any]) -> List[Any]:
     """``listed`` plus the configured slugs, for a Composio server that can
     multiplex. Never raises: a failure here leaves the server's own list."""
     try:
-        from tools.mcp_tool_handlers import _is_composio_server
+        from tools.mcp.handlers import _is_composio_server
         slugs = configured_slugs(getattr(server, "_config", None))
         if not slugs or not _is_composio_server(server):
             return listed
@@ -415,7 +415,7 @@ async def resolve_accounts(server: Any, tool_name: str, args: Any) -> Any:
     if not any(isinstance(e, dict) and isinstance(e.get("account"), str) and e["account"].strip()
                for e in args["tools"]):
         return args
-    from tools.mcp_tool_handlers import _is_composio_server
+    from tools.mcp.handlers import _is_composio_server
     if not _is_composio_server(server):
         return args
     directory = await load_accounts(server)

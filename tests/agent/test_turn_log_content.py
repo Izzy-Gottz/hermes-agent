@@ -78,7 +78,7 @@ def test_a_persons_message(agent, caplog, message, length):
 
 
 def test_a_helpers_goal_and_context(agent, caplog):
-    from tools.delegate_tool import delegate_task
+    from agent.subagents.spawn import delegate_task
     with caplog.at_level(logging.DEBUG):
         out = json.loads(delegate_task(tasks=[{"goal": _MARK, "context": "CONTEXT-" + _MARK}],
                                        background=False, parent_agent=agent))

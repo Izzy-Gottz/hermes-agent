@@ -79,6 +79,65 @@ class TestSignatureFromSchema:
         assert annots["o"] == dict
 
 
+class TestAdvertisedParameters:
+    """What a Codex model reads about a parameter comes from the schema this server lists."""
+
+    def test_listed_schema_keeps_each_parameter_description_and_limit(self):
+        import asyncio
+
+        from mcp.server import MCPServer
+
+        schema = {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "Text to search for."},
+                "limit": {"type": "integer", "description": "Rows to return.", "default": 5, "minimum": 1, "maximum": 100},
+                "urls": {"type": "array", "items": {"type": "string"}, "maxItems": 5},
+                "mode": {"type": "string", "enum": ["fast", "deep"]},
+            },
+            "required": ["query"],
+        }
+        sig, annots = _signature_from_schema(schema)
+
+        def search(**arguments):
+            return "{}"
+
+        search.__signature__ = sig
+        search.__annotations__ = {**annots, "return": str}
+        server = MCPServer("probe")
+        server.add_tool(search, name="search", description="Search.")
+        listed = asyncio.run(server.list_tools())[0].model_dump()
+        advertised = next(value for key, value in listed.items() if key.lower().startswith("input"))["properties"]
+
+        assert advertised["query"]["description"] == "Text to search for."
+        assert {key: advertised["limit"][key] for key in ("description", "default", "minimum", "maximum")} == {
+            "description": "Rows to return.", "default": 5, "minimum": 1, "maximum": 100}
+        assert advertised["urls"]["items"] == {"type": "string"} and advertised["urls"]["maxItems"] == 5
+        assert advertised["mode"]["enum"] == ["fast", "deep"]
+
+    def test_value_past_an_advertised_limit_still_reaches_the_tool(self):
+        """Hermes's own handler cuts or refuses past a limit; the SDK must not refuse first."""
+        import asyncio
+
+        from mcp.server import MCPServer
+
+        sig, annots = _signature_from_schema({
+            "type": "object", "properties": {"limit": {"type": "integer", "maximum": 100}}, "required": ["limit"]})
+        received = []
+
+        def search(**arguments):
+            received.append(arguments)
+            return "{}"
+
+        search.__signature__ = sig
+        search.__annotations__ = {**annots, "return": str}
+        server = MCPServer("probe")
+        server.add_tool(search, name="search", description="Search.")
+        asyncio.run(server.call_tool("search", {"limit": 500}))
+
+        assert received == [{"limit": 500}]
+
+
 class TestModuleSurface:
 
     def test_exposed_tools_are_safe_subset(self):
@@ -204,9 +263,9 @@ class TestClaudeCodeProfileGuards:
     def test_every_exposed_tool_is_a_core_registered_tool(self):
         """Each exposed name must dispatch through handle_function_call in a plain Hermes process:
         a name only a plugin registers (the camofox plugin's browser_navigate & co.) is not core."""
-        import model_tools
+        from tools import schemas as tool_schemas
         from agent.transports.hermes_tools_mcp_server import EXPOSED_TOOLS
-        missing = set(EXPOSED_TOOLS) - set(model_tools.get_all_tool_names())
+        missing = set(EXPOSED_TOOLS) - set(tool_schemas.get_all_tool_names())
         assert not missing, f"EXPOSED_TOOLS names no core tool registers: {sorted(missing)}"
 
 
@@ -334,7 +393,7 @@ class TestExternalMcpPassthrough:
         WhatsApp" happened while the tool sat in the registry. Pinned in
         tool_search rather than worked around in the bridge.
         """
-        from tools.tool_search import _DIRECT_SURFACE_TOOLSETS, is_deferrable_tool_name
+        from tools.deferral import _DIRECT_SURFACE_TOOLSETS, is_deferrable_tool_name
         assert "connectors" in _DIRECT_SURFACE_TOOLSETS
         from tools.registry import registry
         for name in ("whatsapp_send", "telegram_send", "gmail_send"):
@@ -347,7 +406,7 @@ class TestExternalMcpPassthrough:
 
     def test_discovery_failure_still_serves_hermes_own_tools(self, monkeypatch):
         from agent.transports import hermes_tools_mcp_server as m
-        import tools.mcp_tool_discovery as mcp_tool_discovery
+        import tools.mcp.discovery as mcp_tool_discovery
 
         def boom():
             raise RuntimeError("server unreachable")
@@ -557,7 +616,7 @@ class TestLocalToolsHoldTheLine:
         from agent.transports.hermes_tool_bridge import (
             BRIDGE_SOCKET_ENV, BRIDGE_TOKEN_ENV, ToolBridge,
         )
-        from tools.interrupt import NOT_STARTED_STOPPED, NOT_STARTED_UNREACHABLE
+        from tools.context import NOT_STARTED_STOPPED, NOT_STARTED_UNREACHABLE
 
         bridge = ToolBridge(lambda t, a: t, directory=str(tmp_path))
         bridge.start()

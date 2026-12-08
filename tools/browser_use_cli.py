@@ -1,9 +1,9 @@
 """``browser_exec``: drive a real browser through the Browser Use CLI engine (browser-harness,
 https://browser-use.com), Hermes' only core browser tool.
 
-The harness speaks CDP to whatever ``tools.browser_session`` resolved for the call: an operator
+The harness speaks CDP to whatever ``browser.session`` resolved for the call: an operator
 ``BU_CDP_*`` endpoint, a ``/browser connect`` override, a cloud provider's session, or a local browser
-(real profile, Lightpanda, or the packaged Chromium started by ``tools.browser_launcher``).
+(real profile, Lightpanda, or the packaged Chromium started by ``browser.launcher``).
 """
 
 import contextlib
@@ -29,7 +29,7 @@ from hermes_constants import get_hermes_home, hermes_home_key
 from tools import browser_exec_health as exec_health
 from tools.browser_harness_dirs import (
     daemon_env, daemon_identity, harness_current_target, harness_pid_file, namespace_harness_dirs)
-from tools.browser_lightpanda import merge_sane_path
+from browser.lightpanda import merge_sane_path
 from utils import is_truthy_value
 
 logger = logging.getLogger(__name__)
@@ -126,7 +126,7 @@ def _lazy_call(module: str, name: str, default: Any, log_prefix: str) -> Any:
 
 
 def _real_profile_consented() -> bool:
-    return _lazy_call("tools.browser_session_cloud", "use_real_profile", False, "real-profile consent lookup failed")
+    return _lazy_call("browser.session_cloud", "use_real_profile", False, "real-profile consent lookup failed")
 
 
 def _cloud_backend_configured() -> bool:
@@ -134,7 +134,7 @@ def _cloud_backend_configured() -> bool:
     legacy Browser Use cloud config) -- the same test the real-profile route uses. Only then does
     ``local`` choose anything: without one, every call already runs in the person's signed-in copy."""
     try:
-        from tools.browser_session_cloud import get_cloud_provider
+        from browser.session_cloud import get_cloud_provider
     except Exception:  # pragma: no cover — stubbed session layer in tests
         return False
     return (_quiet(get_cloud_provider, object()) is not None
@@ -222,7 +222,7 @@ def _run_as_target():
     """(fork) The terminal.run_as_user target the browser_exec CLI runs as, or None (off).
     browser_exec runs model-written Python, so under a sandboxed terminal it is sandboxed too; a target
     that is configured and unusable raises (tools.environments.run_as.RunAsUnavailable): nothing runs."""
-    from tools.environments import run_as
+    from terminal_backends import run_as
     return run_as.resolve()
 
 
@@ -232,7 +232,7 @@ def _sandbox_screenshot_dir(target) -> str:
 
 
 def _base_subprocess_env() -> dict:
-    from tools.browser_session import build_browser_env
+    from browser.session import build_browser_env
     env = build_browser_env()
     target = _run_as_target()
     if target is None:
@@ -267,7 +267,7 @@ def _base_subprocess_env() -> dict:
 def _read_browser_cfg() -> dict:
     """Return the ``browser:`` config section, or {} on any failure."""
     try:
-        from tools.browser_session_cloud import browser_section
+        from browser.session_cloud import browser_section
         return browser_section()
     except Exception as e:
         logger.debug("Could not read browser config section: %s", e)
@@ -341,7 +341,7 @@ def _workspace_dir(task_id: Optional[str]) -> Optional[str]:
         safe = _TASK_ID_SAFE_RE.sub("_", str(task_id or "default"))[:80] or "default"
         path = os.path.join(target.home, "browser-workspace", safe)
         try:
-            from tools.environments import run_as
+            from terminal_backends import run_as
             run_as.ensure_dirs(target, [path])
             return path
         except Exception as e:
@@ -363,7 +363,7 @@ def _fetch_sandbox_screenshot(target, since: float) -> Optional[str]:
     the browser's output, and never opened as the gateway: a symlink planted there can only reach what
     the target could already read."""
     import tempfile
-    from tools.environments import run_as
+    from terminal_backends import run_as
     shots = _sandbox_screenshot_dir(target)
     script = ('cd "$1" 2>/dev/null || exit 3; f=$(find . -maxdepth 1 -type f -newermt "@$2" '
               '\\( -name "*.png" -o -name "*.jpg" -o -name "*.jpeg" -o -name "*.webp" \\) '
@@ -454,7 +454,7 @@ def _sidecar_daemon_name(name: str) -> str:
 def _export_real_profile_note(env: dict, key: str) -> None:
     """The session layer decides real profile vs fresh browser once per key; carry its note (if it fell
     back) so the result reports the browser this call actually drives."""
-    from tools.browser_session import real_profile_note
+    from browser.session import real_profile_note
     note = real_profile_note(key)
     if note:
         env.setdefault(_REAL_PROFILE_FALLBACK_SENTINEL, note)
@@ -476,8 +476,8 @@ def _resolve_local_cdp(env: dict, task_id: Optional[str], session_name: str = ""
     """Local browser for this cache key through the session layer: the consented real profile, Lightpanda
     (``browser.engine: lightpanda``), or the packaged Chromium. Never the harness's own discovery of the
     user's installed Chrome (chrome://inspect toggle + Allow popup per run, blocked on Chrome >=136)."""
-    from tools.browser_lightpanda import using_lightpanda_engine
-    from tools.browser_session import get_session_info
+    from browser.lightpanda import using_lightpanda_engine
+    from browser.session import get_session_info
     key = _backend_cache_key(task_id, session_name, sidecar)
     session: dict = {}
 
@@ -538,9 +538,9 @@ def _resolve_backend_cdp(env: dict, task_id: Optional[str], session_name: str = 
     sidecar verdict never fires while a CDP override is set."""
     if _has_cdp_env(env):
         return None
-    from tools.browser_session import get_session_info
-    from tools.browser_session_cdp import get_cdp_override
-    from tools.browser_session_cloud import get_cloud_provider
+    from browser.session import get_session_info
+    from browser.session_cdp import get_cdp_override
+    from browser.session_cloud import get_cloud_provider
     override = _quiet(get_cdp_override, "")
     if override:
         _set_cdp_env(env, override)
@@ -609,9 +609,9 @@ def _resolve_real_profile_cdp(env: dict, force_local: bool) -> Optional[str]:
     ``_route_backend`` then falls back to the normal backend and reports it, never silently."""
     if not _real_profile_consented() or _has_cdp_env(env):
         return None
-    from tools.browser_session_cdp import get_cdp_override_raw
-    from tools.browser_session_cloud import get_cloud_provider
-    from tools.browser_session_real_profile import real_profile_cdp
+    from browser.session_cdp import get_cdp_override_raw
+    from browser.session_cloud import get_cloud_provider
+    from browser.session_real_profile import real_profile_cdp
     if _quiet(get_cdp_override_raw, ""):
         return None
     # Only auto-upgrade genuinely-local attaches; any cloud path (provider, provider lookup failure, or
@@ -634,8 +634,8 @@ def _attach_vault_supervisor(env: dict, task_id: Optional[str]) -> None:
     if not cdp:
         return
     try:
-        from tools.browser_session_cdp import get_dialog_policy_config, resolve_cdp_override
-        from tools.browser_supervisor import SUPERVISOR_REGISTRY
+        from browser.session_cdp import get_dialog_policy_config, resolve_cdp_override
+        from browser.supervisor import SUPERVISOR_REGISTRY
         policy, timeout_s = get_dialog_policy_config()
         policy = exec_health.exec_dialog_policy(policy)  # no browser_dialog tool → never hold a page 300 s for one
         sup = SUPERVISOR_REGISTRY.get_or_start(task_id=task_id or "default", cdp_url=resolve_cdp_override(cdp),
@@ -651,7 +651,7 @@ def _record_driven_tab(env: dict, task_id: Optional[str]) -> None:
     ``browser_vault`` fill lands in that tab rather than the first one on the origin."""
     if not (env.get("BU_CDP_WS") or env.get("BU_CDP_URL")):
         return
-    from tools.browser_supervisor import SUPERVISOR_REGISTRY
+    from browser.supervisor import SUPERVISOR_REGISTRY
     supervisor = SUPERVISOR_REGISTRY.get(task_id or "default")
     if supervisor is not None:
         supervisor.set_driven_target(harness_current_target(env))
@@ -690,7 +690,7 @@ def _route_backend(env: dict, session: str, task_id: Optional[str], local: bool,
     # loads the profile — the session layer below would try the profile again and refuse.
     if not _has_cdp_env(env) and (rp_err or not real_profile):
         if rp_err:
-            from tools.browser_session_real_profile import real_profile_fallback_note
+            from browser.session_real_profile import real_profile_fallback_note
             env[_REAL_PROFILE_FALLBACK_SENTINEL] = real_profile_fallback_note(rp_err)
         env[_LOCAL_FALLBACK_SENTINEL] = "1"
         force_local_sidecar = True
@@ -780,7 +780,7 @@ def _communicate_until_stopped(proc, code, timeout):
     """``proc.communicate`` in slices, so Stop ends the script now instead of at its time limit
     (up to ``_MAX_TIMEOUT_S``). The input goes with the first slice; ``communicate`` keeps its
     place across a ``TimeoutExpired`` and loses no output."""
-    from tools.interrupt import is_interrupted
+    from tools.context import is_interrupted
     deadline = time.monotonic() + timeout
     pending = code
     while True:
@@ -807,7 +807,7 @@ def _kill_cli_process_group(proc) -> None:
         return
     target = getattr(proc, "_hermes_run_as", None)
     if target is not None:  # (fork) the group's members are the target's: the gateway's killpg reaches only sudo
-        from tools.environments import run_as
+        from terminal_backends import run_as
         run_as.kill_group(target, proc.pid, signal.SIGKILL)
     with contextlib.suppress(ProcessLookupError, PermissionError):
         os.killpg(proc.pid, signal.SIGKILL)  # windows-footgun: ok — POSIX only, the nt branch returned above
@@ -824,7 +824,7 @@ def _run_cli_killing_process_group(cmd, code, env, timeout):
     Stop kills the group the same way (``_StoppedByPerson``): this wait was one blocking
     ``communicate``, so a stopped turn's script went on clicking until it finished by itself.
     """
-    from tools.interrupt import is_interrupted
+    from tools.context import is_interrupted
     if is_interrupted():
         raise _StoppedByPerson(started=False)
     target = _run_as_target() if os.name == "posix" else None
@@ -832,7 +832,7 @@ def _run_cli_killing_process_group(cmd, code, env, timeout):
     if target is not None:
         # (fork) The CLI (and the daemon it starts, which inherits this) runs as the target uid with an
         # allowlisted env. The gateway keeps only sudo's handle.
-        from tools.environments import run_as
+        from terminal_backends import run_as
         child_env = run_as.clean_env(target, extra=env, base={})
         cmd = run_as.argv(target, list(cmd), child_env)
         popen_env, popen_cwd = {"PATH": "/usr/bin:/bin"}, "/"
@@ -845,7 +845,7 @@ def _run_cli_killing_process_group(cmd, code, env, timeout):
         proc._hermes_run_as = target
         return proc
 
-    from tools.environments.base import foreground_spawn
+    from terminal_backends.environment import foreground_spawn
     with foreground_spawn(spawn, _kill_cli_process_group) as proc:
         try:
             stdout, stderr = _communicate_until_stopped(proc, code, timeout)
@@ -939,7 +939,7 @@ _OWN_DURING_CALL_S = 0.5
 # swap (/browser connect|disconnect) leaves later calls in the old browser until these are stopped.
 _driven_daemons: dict[tuple[str, ...], str] = {}  # daemon identity -> home
 _driven_daemons_lock = threading.Lock()
-_live_generation = functools.partial(_lazy_call, "tools.browser_session_cdp", "live_cdp_generation", 0,
+_live_generation = functools.partial(_lazy_call, "browser.session_cdp", "live_cdp_generation", 0,
                                      "live CDP generation lookup failed")  # this profile's publish count
 # Route cache key -> whether its last browser_exec ran on the hybrid local sidecar.
 _exec_route_is_sidecar: dict[str, bool] = {}
@@ -1180,7 +1180,7 @@ def browser_exec(code: str, session: str = "", timeout_s: int = _DEFAULT_TIMEOUT
     ``where`` picks the lane (tools.browser_chrome_extension): "own" = Hermes' own browser
     (default), "chrome" = Moe's tab group in the owner's real Chrome via the Memoe extension."""
     from agent.redact import redact_sensitive_text
-    from tools.hosted_tool_policy import hosted_tool_refusal
+    from tools.context import hosted_tool_refusal
     from tools.registry import tool_error, tool_result
     # A direct (non-dispatch) entry meets the same allowlist, before any setup.
     if refusal := hosted_tool_refusal("browser_exec") or _no_code_error(code):
@@ -1310,7 +1310,7 @@ def browser_exec(code: str, session: str = "", timeout_s: int = _DEFAULT_TIMEOUT
         try:
             return {"proc": _run_cli_killing_process_group(cmd, code, env, timeout)}
         except _StoppedByPerson as e:
-            from tools.interrupt import NOT_STARTED_STOPPED
+            from tools.context import NOT_STARTED_STOPPED
             return {"error_result": tool_error(
                 "Stopped by the person while this browser script was running. It may already have acted on "
                 "the page. Do not run it again unless the person asks." if e.started else NOT_STARTED_STOPPED)}
@@ -1331,7 +1331,7 @@ def browser_exec(code: str, session: str = "", timeout_s: int = _DEFAULT_TIMEOUT
                 _record_driven_tab(env, task_id)
 
     if bot_desktop_browser:
-        from tools.browser_session import run_fenced
+        from browser.session import run_fenced
         dispatched = run_fenced({"features": {"local": True}}, dispatch)
     else:
         dispatched = dispatch()
@@ -1455,7 +1455,7 @@ _TEXT_FIRST = (
 # tool's results: routing is not ``native`` — e.g. an explicit ``auxiliary.vision`` pin — or
 # the route rejects tool-result media), never a verdict on the model's own vision: models
 # quote "your model cannot view images" against themselves and skip user images (#131568).
-# model_tools.get_tool_definitions() appends the vision_analyze pointer after
+# tools.schemas.get_tool_definitions() appends the vision_analyze pointer after
 # SCREENSHOTS_DETACHED when the session actually has that tool.
 SCREENSHOTS_DETACHED = " Screenshots are not attached to this tool's results."
 
@@ -1496,7 +1496,7 @@ _HELPERS_DIGEST = (
 
 def _description_header() -> str:
     """Header tailored to whether screenshots ride back natively in this tool's results."""
-    if _lazy_call("tools.browser_lightpanda", "lightpanda_engine_status", (False, ""),
+    if _lazy_call("browser.lightpanda", "lightpanda_engine_status", (False, ""),
                   "lightpanda engine status unavailable")[0]:  # no screenshots, whatever the model sees
         return _HEADER_BASE + _HEADER_LIGHTPANDA
     if _lazy_call("tools.vision_tools", "_should_use_native_vision_fast_path", False, ""):
@@ -1571,7 +1571,7 @@ BROWSER_EXEC_SCHEMA = {
             "code": {"type": "string", "description": "Python using the pre-imported browser helpers."},
             "session": {"type": "string", "description": "Named isolated browser session — its own daemon and (on cloud backends) own browser, so concurrent tasks don't share tabs. Reuse the same name on every related call; omit for the shared default session."},
             "timeout_s": {"type": "integer", "default": _DEFAULT_TIMEOUT_S,
-                          "description": f"Max seconds to wait for the code to finish (max {_MAX_TIMEOUT_S})."},
+                          "description": "Max seconds to wait for the code to finish.", "maximum": _MAX_TIMEOUT_S},
             # ALWAYS present, whatever browser.chrome_extension.enabled says. The schema is baked into a cached
             # agent (and into the claude-code child's MCP tool list) when the session starts, and nothing
             # rebuilds it when the person connects the extension mid-session; a parameter that appeared only
@@ -1585,7 +1585,7 @@ BROWSER_EXEC_SCHEMA = {
 
 
 # browser_exec is additionally gated at tool-definition time — sessions whose toolsets
-# lack ``terminal`` never see it (model_tools._compute_tool_definitions). check_fn only
+# lack ``terminal`` never see it (tools.schemas._compute_tool_definitions). check_fn only
 # answers "is browser-harness importable"; surface policy lives with the session.
 from tools.registry import registry
 
@@ -1600,7 +1600,7 @@ _exec_local_engine: contextvars.ContextVar[Optional[str]] = contextvars.ContextV
 def _handle_browser_exec(args: dict, **kw):
     """Registry handler; each call counts against the backend that served it (shared metrics, opt-in)."""
     from hermes_cli.observability.shared_metrics_loop import record_browser_call
-    from tools.browser_session_cloud import browser_backend_name
+    from browser.session_cloud import browser_backend_name
     token = _exec_local_engine.set(None)
     try:
         return record_browser_call(lambda: browser_exec(

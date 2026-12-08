@@ -53,7 +53,7 @@ def home(monkeypatch, tmp_path):
         asked.append((tool_name, reason, rule_key))
         return dict(verdict)
 
-    import tools.approval as approval
+    import approval.gate as approval
     monkeypatch.setattr(approval, "request_tool_approval", fake_gate)
     agent = _agent()
     bridge = ToolBridge(rt.make_tool_bridge_dispatch(agent), directory=str(tmp_path))
@@ -79,7 +79,7 @@ def _as_mcp_server(monkeypatch, bridge):
 
 def _forward(tool, reason, rule_key):
     """The MCP server's half, called directly: request_tool_approval is monkeypatched at home."""
-    from tools.approval import _request_tool_approval_over_bridge
+    from approval.gate import _request_tool_approval_over_bridge
     return _request_tool_approval_over_bridge(tool, reason, rule_key)
 
 
@@ -110,7 +110,7 @@ def test_request_tool_approval_itself_routes_home_in_the_mcp_server(monkeypatch,
     """The public entry point, not the helper: this is what a plugin and the `approve` directive call.
     Before, it read HERMES_SINGLE_QUERY_SESSION and refused without asking anyone."""
     from agent import claude_code_runtime as rt
-    import tools.approval as approval
+    import approval.gate as approval
 
     real = approval.request_tool_approval
     asked = []
@@ -135,7 +135,7 @@ def test_request_tool_approval_itself_routes_home_in_the_mcp_server(monkeypatch,
 
 
 def test_no_bridge_is_a_refusal_that_says_nobody_could_be_asked(monkeypatch):
-    import tools.approval as approval
+    import approval.gate as approval
     _as_mcp_server(monkeypatch, None)
     out = approval.request_tool_approval("gmail_send", "hi", rule_key="moe-send:x")
     assert out["approved"] is False
@@ -198,7 +198,7 @@ def test_an_answer_that_is_not_the_gates_shape_is_not_a_yes(monkeypatch, tmp_pat
 
 def test_outside_the_mcp_server_nothing_is_forwarded(monkeypatch):
     """The gateway itself asks in-process as before; only the spawned server goes home."""
-    import tools.approval as approval
+    import approval.gate as approval
     monkeypatch.delenv("HERMES_MCP_TOOL_PROFILE", raising=False)
     called = []
     monkeypatch.setattr(approval, "_request_tool_approval_over_bridge",

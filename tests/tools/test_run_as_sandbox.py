@@ -21,7 +21,7 @@ import types
 
 import pytest
 
-from tools.environments import run_as
+from terminal_backends import run_as
 
 
 def _target(tmp_path):
@@ -52,7 +52,7 @@ def test_off_by_default_resolves_nothing(off):
 
 
 def test_off_builds_the_plain_local_backend(off, monkeypatch):
-    import tools.terminal_tool_backends as tb
+    import terminal_backends.backends as tb
     built = {}
     monkeypatch.setattr(tb, "_LocalEnvironment", lambda **kw: built.setdefault("plain", kw) or "plain")
     tb._build_local_env(cwd="/tmp", timeout=5)
@@ -61,15 +61,15 @@ def test_off_builds_the_plain_local_backend(off, monkeypatch):
 
 def test_on_with_a_missing_user_fails_closed(monkeypatch):
     monkeypatch.setenv("TERMINAL_RUN_AS_USER", "no-such-user-zz9")
-    import tools.terminal_tool_backends as tb
+    import terminal_backends.backends as tb
     monkeypatch.setattr(tb, "_LocalEnvironment", lambda **kw: pytest.fail("fell back to the gateway's uid"))
     with pytest.raises(run_as.RunAsUnavailable):
         tb._build_local_env(cwd="/tmp", timeout=5)
 
 
 def test_on_with_a_real_user_builds_the_sandboxed_backend(tmp_path, monkeypatch):
-    import tools.terminal_tool_backends as tb
-    import tools.environments.local as local
+    import terminal_backends.backends as tb
+    import terminal_backends.local as local
     t = _target(tmp_path)
     monkeypatch.setattr(run_as, "resolve", lambda user=None: t)
     monkeypatch.setattr(tb, "_LocalEnvironment", lambda **kw: pytest.fail("built the gateway-uid backend"))
@@ -118,15 +118,15 @@ def test_argv_is_sudo_noninteractive_with_env_i(tmp_path):
 
 
 def test_sandboxed_backend_routes_file_tools_through_the_shell():
-    from tools.environments.base import env_uses_host_filesystem
-    from tools.environments.local import LocalEnvironment, SandboxedLocalEnvironment
+    from terminal_backends.environment import env_uses_host_filesystem
+    from terminal_backends.local import LocalEnvironment, SandboxedLocalEnvironment
     assert LocalEnvironment.uses_host_filesystem is True
     fake = SandboxedLocalEnvironment.__new__(SandboxedLocalEnvironment)
     assert env_uses_host_filesystem(fake) is False
 
 
 def _bare_env(tmp_path):
-    from tools.environments.local import SandboxedLocalEnvironment
+    from terminal_backends.local import SandboxedLocalEnvironment
     env = SandboxedLocalEnvironment.__new__(SandboxedLocalEnvironment)
     env._run_as = _target(tmp_path)
     env.env, env.cwd = {}, env._run_as.home
@@ -134,7 +134,7 @@ def _bare_env(tmp_path):
 
 
 def test_every_command_is_launched_as_the_target(tmp_path, monkeypatch):
-    import tools.environments.local as local
+    import terminal_backends.local as local
     seen = {}
 
     class P:
@@ -161,7 +161,7 @@ def test_the_claude_code_token_hermes_lets_through_never_reaches_the_sandbox(tmp
     because local_env_policy deliberately does not block it (#55878). The control shows that route is
     real; the sandboxed launch must still carry no credential of any name."""
     import re
-    import tools.environments.local as local
+    import terminal_backends.local as local
     token = "sk-ant-oat01-" + "q" * 40
     creds = {"CLAUDE_CODE_OAUTH_TOKEN": token, "MOE_MACHINE_SECRET": "m" * 40,
              "ANTHROPIC_API_KEY": "a" * 40, "COMPOSIO_API_KEY": "ak_" + "c" * 40}
@@ -194,7 +194,7 @@ def test_the_claude_code_token_hermes_lets_through_never_reaches_the_sandbox(tmp
 def test_kill_signals_the_group_as_the_target(tmp_path, monkeypatch):
     calls = []
     monkeypatch.setattr(run_as, "kill_group", lambda t, pgid, sig=signal.SIGKILL: calls.append((pgid, sig)))
-    import tools.environments.local as local
+    import terminal_backends.local as local
     monkeypatch.setattr(local.LocalEnvironment, "_kill_process", lambda self, proc: None)
     env = _bare_env(tmp_path)
     env._kill_process(types.SimpleNamespace(pid=77, _hermes_pgid=77))
@@ -214,7 +214,7 @@ def test_background_goes_through_the_sandboxed_env(tmp_path):
 
 def test_background_off_still_uses_spawn_local(off):
     from tools.terminal_tool_background import _spawn
-    from tools.environments.local import LocalEnvironment
+    from terminal_backends.local import LocalEnvironment
     env = LocalEnvironment.__new__(LocalEnvironment)
     env.env = {}
     reg = types.SimpleNamespace(spawn_local=lambda **kw: "local", spawn_via_env=lambda env, **kw: "via-env")
@@ -251,7 +251,7 @@ def test_browser_cli_is_launched_as_the_target(tmp_path, monkeypatch):
 
 def test_browser_base_env_carries_no_harness_credential(tmp_path, monkeypatch):
     import tools.browser_use_cli as cli
-    import tools.browser_session as bs
+    import browser.session as bs
     t = _target(tmp_path)
     monkeypatch.setattr(cli, "_run_as_target", lambda: t)
     monkeypatch.setattr(bs, "build_browser_env", lambda: {"PATH": "/usr/bin"})
@@ -422,7 +422,7 @@ def test_bridge_maps_the_browser_key():
 
 
 def test_the_port_hook_runs_with_the_port_once_the_browser_is_up(tmp_path, monkeypatch):
-    import tools.environments.run_as as ra
+    import terminal_backends.run_as as ra
     ran = []
     monkeypatch.setenv("TERMINAL_BROWSER_PORT_HOOK", "/usr/bin/sudo -n /usr/local/sbin/moe-cdp-allow")
     monkeypatch.setattr(ra.subprocess, "run", lambda cmd, **kw: (ran.append(cmd), types.SimpleNamespace(returncode=0, stderr=""))[1])
@@ -433,7 +433,7 @@ def test_the_port_hook_runs_with_the_port_once_the_browser_is_up(tmp_path, monke
 
 
 def test_no_port_hook_when_the_browser_is_the_gateways(tmp_path, monkeypatch):
-    import tools.environments.run_as as ra
+    import terminal_backends.run_as as ra
     ran = []
     monkeypatch.setenv("TERMINAL_BROWSER_PORT_HOOK", "/bin/true")
     monkeypatch.setattr(ra.subprocess, "run", lambda cmd, **kw: ran.append(cmd))
@@ -474,7 +474,7 @@ def test_a_missing_kept_profile_is_not_made_by_the_gateway_under_a_browser_uid(t
 
 def test_a_long_lived_process_is_refused_not_run_as_the_gateway(monkeypatch):
     """v0.23.5's long-lived process API spawns on the host as the gateway's uid; the sandbox must not inherit it."""
-    from tools.environments import local
+    from terminal_backends import local
     env = local.SandboxedLocalEnvironment.__new__(local.SandboxedLocalEnvironment)
     env.env, env.cwd = {}, "/"
     spawned = []

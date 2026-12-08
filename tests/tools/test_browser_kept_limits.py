@@ -7,7 +7,7 @@ import sys
 import pytest
 
 from tools import browser_kept_limits as kl
-from tools import browser_session_cloud as cloud
+from browser import session_cloud as cloud
 from tools import browser_tool_real_profile as rp
 
 

@@ -374,7 +374,7 @@ def exec_dialog_policy(policy: str) -> str:
 def dialog_report(task_id: Optional[str], since: float) -> Optional[Dict[str, List[Dict[str, Any]]]]:
     """Dialogs the supervisor saw during this call: still open, or closed since ``since``."""
     try:
-        from tools.browser_supervisor import SUPERVISOR_REGISTRY
+        from browser.supervisor import SUPERVISOR_REGISTRY
         sup = SUPERVISOR_REGISTRY.get(task_id or "default")
         if sup is None:
             return None

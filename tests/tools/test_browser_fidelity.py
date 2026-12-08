@@ -122,12 +122,12 @@ class TestWhatItSends:
 
 class TestConfig:
     def test_default_on(self):
-        with patch("tools.browser_session_cloud.browser_section", return_value={}):
+        with patch("browser.session_cloud.browser_section", return_value={}):
             assert fid.fidelity_enabled() is True
 
     @pytest.mark.parametrize("raw", [False, "false", "off", 0, "no"])
     def test_off(self, raw):
-        with patch("tools.browser_session_cloud.browser_section", return_value={"stealth_fidelity": raw}):
+        with patch("browser.session_cloud.browser_section", return_value={"stealth_fidelity": raw}):
             assert fid.fidelity_enabled() is False
 
     def test_reads_the_real_config_file(self):
@@ -558,7 +558,7 @@ class TestDrivenBrowserLaunch:
 
     def test_a_cache_hit_still_checks_the_keeper(self):
         import tools.browser_tool_real_profile as bt
-        from tools import browser_session_cloud as bt_cloud
+        from browser import session_cloud as bt_cloud
         bt._real_profile_cdp_cache["cdp"] = "http://127.0.0.1:41000"
         try:
             with patch.object(bt_cloud, "use_real_profile", return_value=True), \

@@ -116,13 +116,12 @@ _PROPERTIES: dict[str, Any] = {
         "type": "string",
         "enum": ["som", "vision", "ax"],
         "description": (
-            "Capture mode. `som` (default) is a screenshot with "
-            "numbered overlays on every interactable element plus "
-            "the AX tree — best for vision models, lets you click "
-            "by element index. `vision` is a plain screenshot. "
-            "`ax` is the accessibility tree only (no image; useful "
-            "for text-only models)."
+            "Capture mode. `som` is a screenshot with numbered overlays on every "
+            "interactable element plus the AX tree — best for vision models, lets you click by "
+            "element index. `vision` is a plain screenshot. `ax` is the accessibility tree only "
+            "(no image; useful for text-only models)."
         ),
+        "default": "som",
     },
     "app": {
         "type": "string",
@@ -184,7 +183,8 @@ _PROPERTIES: dict[str, Any] = {
     "button": {
         "type": "string",
         "enum": ["left", "right", "middle"],
-        "description": "Mouse button. Defaults to left.",
+        "description": "Mouse button.",
+        "default": "left",
     },
     "modifiers": {
         "type": "array",
@@ -211,15 +211,8 @@ _PROPERTIES: dict[str, Any] = {
         "minItems": 2, "maxItems": 2,
         "description": "Target [x,y] (drag; use when no element available).",
     },
-    "direction": {
-        "type": "string",
-        "enum": ["up", "down", "left", "right"],
-        "description": "Scroll direction.",
-    },
-    "amount": {
-        "type": "integer",
-        "description": "Scroll wheel ticks. Default 3.",
-    },
+    "direction": {"type": "string", "enum": ["up", "down", "left", "right"], "description": "Scroll direction."},
+    "amount": {"type": "integer", "description": "Scroll wheel ticks.", "default": 3},
     "value": {
         "type": "string",
         "description": (
@@ -240,38 +233,36 @@ _PROPERTIES: dict[str, Any] = {
             "'escape', 'tab'. Use '+' to combine."
         ),
     },
-    "seconds": {"type": "number", "description": "wait: seconds to pause (max 30)."},
+    "seconds": {"type": "number", "description": "wait: seconds to pause.", "maximum": 30},
     "raise_window": {
         "type": "boolean",
         "description": (
-            "Only for action='focus_app'. If true, brings the "
-            "window to front (DISRUPTS the user). Default false "
-            "— input is routed to the app without raising, "
-            "matching the background co-work model."
+            "Only for action='focus_app'. If true, brings the window to front (DISRUPTS the user). "
+            "If false, input is routed to the app without raising, matching the background "
+            "co-work model."
         ),
+        "default": False,
     },
     "delivery_mode": {
         "type": "string",
         "enum": ["background", "foreground"],
         "description": (
-            "For input actions (click, type, key, drag, scroll). "
-            "`background` (DEFAULT) delivers without raising the window "
-            "or stealing focus. `foreground` briefly fronts the window "
-            "then restores focus — a visible change needing its own "
-            "approval; use it only when a result's verdict tells you to "
-            "escalate there. Each result's `verdict` carries the next "
-            "step; follow it rather than guessing."
+            "For input actions (click, type, key, drag, scroll). `background` delivers "
+            "without raising the window or stealing focus. `foreground` briefly fronts the window "
+            "then restores focus — a visible change needing its own approval; use it only when a "
+            "result's verdict tells you to escalate there. Each result's `verdict` carries the "
+            "next step; follow it rather than guessing."
         ),
+        "default": "background",
     },
     "bring_to_front": {
         "type": "boolean",
         "description": (
-            "Optional and only valid with delivery_mode='foreground'. "
-            "Explicitly invokes cua-driver's standalone bring_to_front "
-            "tool before the input; it is never passed as an input "
-            "property. This persistent focus change has a separate "
-            "approval scope. Default false."
+            "Optional and only valid with delivery_mode='foreground'. Explicitly invokes "
+            "cua-driver's standalone bring_to_front tool before the input; it is never passed as "
+            "an input property. This persistent focus change has a separate approval scope."
         ),
+        "default": False,
     },
     "force": {
         "type": "boolean",
@@ -282,6 +273,7 @@ _PROPERTIES: dict[str, Any] = {
             "only when you have verified the focus is what you want, "
             "e.g. a keyboard-driven app with no AX text role."
         ),
+        "default": False,
     },
     "capture_after": {
         "type": "boolean",

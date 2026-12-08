@@ -1562,7 +1562,7 @@ def make_tool_bridge_dispatch(agent):
                 answer["turn_started_at"] = float(started)
             return _json.dumps(answer)
         from gateway.session_context import session_history_delivery_supported
-        from tools.delegate_tool import forced_synchronous_delegation
+        from agent.subagents.spawn import forced_synchronous_delegation
 
         if tool not in BRIDGED_TOOLS:
             raise ValueError(f"{tool!r} is not a bridged tool")
@@ -1624,13 +1624,13 @@ def _answer_approval_query(agent, args: dict) -> str:
     if getattr(agent, "_turn_live", False) is not True:
         return refused("the turn that asked has already ended")
     try:
-        from tools.approval_context import _is_cron_approval_context
+        from approval.context import _is_cron_approval_context
         if _is_cron_approval_context():
             return refused("this is a scheduled job and nobody is there to ask")
     except Exception:
         return refused("who started this turn could not be established")
     try:
-        from tools.approval import request_tool_approval
+        from approval.gate import request_tool_approval
         result = request_tool_approval(
             tool_name, str((args or {}).get("reason") or ""),
             rule_key=str((args or {}).get("rule_key") or ""))
@@ -1659,7 +1659,7 @@ def _build_session(agent, *, session_key: Optional[str] = _UNSET):
     # besides tools.terminal.security_mode=unrestricted.
     security_mode = os.environ.get("HERMES_TERMINAL_SECURITY_MODE", "auto")
     try:
-        from tools.approval import is_approval_bypass_active
+        from approval.gate import is_approval_bypass_active
 
         if is_approval_bypass_active():
             security_mode = "unrestricted"
@@ -2017,7 +2017,7 @@ def _with_helper_preamble(agent, user_message: Any, *, fresh: bool) -> Any:
         return user_message
     try:
         from tools.async_delegation_recall import turn_preamble
-        from tools.delegate_tool_registry import recall_scope
+        from agent.subagents.registry import recall_scope
 
         ids, owner = recall_scope(agent)
         if not ids and not owner:

@@ -25,7 +25,7 @@ import json
 
 import pytest
 
-from tools import mcp_tool
+from tools.mcp import client as mcp_tool
 from tools import mcp_tool_registration  # registration moved here in the Sep 2026 upstream split
 
 mcp_types = pytest.importorskip("mcp.types")

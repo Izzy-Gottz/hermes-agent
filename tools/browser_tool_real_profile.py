@@ -99,7 +99,7 @@ def _origin():
 
 
 def _bs():
-    from tools import browser_session
+    from browser import session as browser_session
     return browser_session
 
 
@@ -116,7 +116,7 @@ def _ensure_screen_for_headed_chromium() -> None:
 
 
 def _cloud_cfg():
-    from tools import browser_session_cloud
+    from browser import session_cloud as browser_session_cloud
     return browser_session_cloud
 
 
@@ -281,7 +281,10 @@ _REAL_PROFILE_CHROME_FLAGS = (
     "--remote-debugging-port=0", "--no-first-run", "--no-default-browser-check",
     "--disable-background-networking", "--disable-component-update", "--disable-default-apps",
     "--disable-hang-monitor", "--disable-popup-blocking", "--disable-prompt-on-repost",
-    "--disable-sync", "--disable-features=Translate", "--no-startup-window",
+    "--disable-sync", "--no-startup-window",
+    # Chrome >= 158 (macOS) deletes every cookie on a profile COPY unless the per-user-data-dir keychain key
+    # is off (upstream's real-profile fix); only the last --disable-features counts, so one switch carries both.
+    "--disable-features=Translate,KeychainKeyProviderUserDataDirProtection",
 )
 
 # The auth stores the snapshot copies are encrypted under the PERSON's browser keychain entry.
@@ -415,7 +418,7 @@ def _stop(proc, what: str) -> None:
     _terminate(proc, what=what)
     target = getattr(proc, "_hermes_run_as", None)
     if target is not None:
-        from tools.environments import run_as
+        from terminal_backends import run_as
         run_as.kill_group(target, proc.pid, signal.SIGKILL)
 
 
@@ -451,7 +454,7 @@ def _spawn_browser_on_copy(binary: str, copy_dir: str, extra_flags: Iterable[str
     browser_env = _build_browser_env()  # carries the Bot Desktop DISPLAY when one is running
     # (fork) terminal.browser_run_as_user: Chromium runs as its own uid (tools/environments/run_as.py).
     # Fails closed: a configured user that cannot be honoured launches nothing.
-    from tools.environments import run_as
+    from terminal_backends import run_as
     try:
         target = run_as.resolve_browser()
     except run_as.RunAsUnavailable as e:
@@ -881,7 +884,7 @@ def _terminate_processes(procs, what: str) -> int:
         except psutil.NoSuchProcess:
             pass
     # (fork) another uid's browser (terminal.browser_run_as_user): signalled as that uid instead.
-    from tools.environments import run_as
+    from terminal_backends import run_as
     try:
         btarget = run_as.resolve_browser() if denied else None
     except run_as.RunAsUnavailable:
@@ -1186,7 +1189,7 @@ def _launch_kept(copy_dir: str) -> tuple:
     """Cold start of the kept profile: the driven browser on ``copy_dir`` as it was left -- no
     snapshot, no hand-over, no cookie import. Created owner-only on first use. ``(cdp, error)``."""
     _bt = _origin()
-    from tools.environments import run_as
+    from terminal_backends import run_as
     if run_as.browser_user():
         # (fork) terminal.browser_run_as_user: the profile belongs to the browser's uid, laid down by
         # the host (Memoe's boot.sh: browser:hermes 2770), and Chromium sets its own modes inside it.

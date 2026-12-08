@@ -458,7 +458,7 @@ class TestBridgedDelegationOnARealAgent:
         )
 
     def test_it_joins_the_children_instead_of_returning_a_handle(self, monkeypatch):
-        import tools.delegate_tool as dt
+        import agent.subagents.spawn as dt
 
         captured = {}
 
@@ -484,7 +484,7 @@ class TestBridgedDelegationOnARealAgent:
         the tool function: Moe's pre_tool_call hook must still be able to say
         no, and the model must see why."""
         import hermes_cli.plugins as plugins
-        import tools.delegate_tool as dt
+        import agent.subagents.spawn as dt
 
         ran = []
         monkeypatch.setattr(dt, "delegate_task", lambda **kw: ran.append(kw) or "{}")
@@ -615,7 +615,7 @@ class TestToolBridgeDispatch:
         calls: list[tuple] = []
 
         def _invoke_tool(name, args, task_id, tool_call_id=None, *rest, **kw):
-            from tools.delegate_tool import synchronous_delegation_forced
+            from agent.subagents.spawn import synchronous_delegation_forced
 
             calls.append(
                 (name, args, task_id, synchronous_delegation_forced(), tool_call_id)
@@ -651,7 +651,7 @@ class TestToolBridgeDispatch:
         name, args, task_id, forced, _call_id = agent._calls[0]
         assert (name, forced) == ("delegate_task", True)
         # ...and the flag does not leak past the call.
-        from tools.delegate_tool import synchronous_delegation_forced
+        from agent.subagents.spawn import synchronous_delegation_forced
 
         assert not synchronous_delegation_forced()
 
@@ -670,13 +670,13 @@ class TestToolBridgeDispatch:
         import threading
 
         from gateway.session_context import clear_session_vars, set_session_vars
-        from tools.async_delegation import _current_origin_session_id
+        from agent.subagents.background import _current_origin_session_id
 
         agent = self._recording_agent("moe-sess")
         seen: dict = {}
 
         def _invoke_tool(name, args, task_id, tool_call_id=None, *rest, **kw):
-            from tools.delegate_tool import synchronous_delegation_forced
+            from agent.subagents.spawn import synchronous_delegation_forced
 
             seen["forced"] = synchronous_delegation_forced()
             seen["origin"] = _current_origin_session_id()

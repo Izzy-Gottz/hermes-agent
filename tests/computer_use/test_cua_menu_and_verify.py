@@ -251,8 +251,8 @@ def test_approving_one_menu_item_does_not_authorise_every_other(monkeypatch):
     silently authorise "File > Delete Everything" later, because the scope key
     was only (action, delivery_mode). Since the upstream merge the grant lives in
     the shared ``tools.approval`` store, so this is measured there."""
-    from tools import approval
-    from tools.approval_context import reset_current_session_key, set_current_session_key
+    from approval import gate as approval
+    from approval.context import reset_current_session_key, set_current_session_key
     from tools.computer_use import tool as t
 
     monkeypatch.setenv("HERMES_INTERACTIVE", "1")

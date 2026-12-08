@@ -855,7 +855,7 @@ def status(hermes_home: Optional[str] = None, browser_cfg: Optional[dict] = None
 
 def _config_browser_cfg() -> Optional[dict]:
     try:
-        from tools.browser_session_cloud import browser_section
+        from browser.session_cloud import browser_section
         return browser_section()
     except Exception:
         return None

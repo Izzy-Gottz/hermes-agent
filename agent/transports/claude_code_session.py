@@ -694,7 +694,7 @@ def build_child_env(
     """
     if base_env is None:
         try:
-            from tools.environments.local import hermes_subprocess_env
+            from terminal_backends.local import hermes_subprocess_env
 
             env = hermes_subprocess_env(inherit_credentials=False)
         except Exception:  # pragma: no cover - import-time fallback
@@ -767,7 +767,7 @@ def _provider_credential_keys() -> frozenset:
     """Hermes' Tier-2 provider/tool credential names (single source of truth
     in ``tools.environments.local``). Empty when that module is unavailable."""
     try:
-        from tools.environments.local import _HERMES_PROVIDER_ENV_BLOCKLIST
+        from terminal_backends.local import _HERMES_PROVIDER_ENV_BLOCKLIST
 
         return frozenset(_HERMES_PROVIDER_ENV_BLOCKLIST)
     except Exception:  # pragma: no cover - import-time fallback

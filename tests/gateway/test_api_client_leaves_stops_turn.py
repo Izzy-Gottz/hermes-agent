@@ -148,7 +148,7 @@ async def test_a_stop_before_the_turn_has_its_agent_reaches_that_agent(client, t
 @pytest.mark.asyncio
 @pytest.mark.parametrize('leaves', [True, False])
 async def test_only_a_stopped_turns_own_background_processes_end(client, turns, monkeypatch, leaves):
-    from tools.process_registry import process_registry
+    from terminal_backends.process_registry import process_registry
     ended = []
     monkeypatch.setattr(process_registry, 'kill_started_since',
                         lambda task_id, baseline, *, source: ended.append((task_id, baseline)) or 1)
@@ -169,7 +169,7 @@ async def test_only_a_stopped_turns_own_background_processes_end(client, turns, 
 
 @pytest.mark.asyncio
 async def test_a_newer_turns_processes_are_left_alone(client, turns, monkeypatch):
-    from tools.process_registry import process_registry
+    from terminal_backends.process_registry import process_registry
     ended = []
     monkeypatch.setattr(process_registry, 'kill_started_since',
                         lambda *a, **k: ended.append(a) or 1)
