@@ -2069,6 +2069,9 @@ DEFAULT_CONFIG = {
     },
     "gateway": {  # Gateway settings (messaging platforms: Telegram, Discord, Slack, ...).
         "unmanaged_idle_exit_seconds": 600,  # client-auto-started gateway only; 0 disables
+        # Memoe: hours of quiet after which a chat app's conversation starts fresh on the next message (reset
+        # reason "idle", nothing said to the person). 0 = never, upstream's behaviour. GatewayConfig reads it.
+        "idle_new_conversation_hours": 0,
         # Seconds a SIGTERM-interrupted agent unwinds before teardown (short: service stop budgets).
         "signal_interrupt_grace_timeout": 1,
         "service_install_choice": None,  # null | install | decline; never authorizes ordinary launch installation.

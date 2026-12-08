@@ -158,8 +158,40 @@ class SessionLifecycleMixin:
             return False
 
     def _route_reset_reason(self, entry: SessionEntry) -> Optional[str]:
-        """Only explicit suspension replaces a routed conversation; time never does."""
-        return "suspended" if entry.suspended else None
+        """Explicit suspension replaces a routed conversation; so does a messaging conversation left quiet
+        past ``idle_new_conversation_hours`` (Memoe, opt-in, off by default). Time does nothing else."""
+        if entry.suspended:
+            return "suspended"
+        return "idle" if self._quiet_past_idle_limit(entry) else None
+
+    #: Routes that are not a person's chat: the local CLI/TUI/desktop, the API socket an app owns, Memoe's own
+    #: screen inbox, and machine-made traffic. Their sessions move only by an explicit reset.
+    _IDLE_EXEMPT_PLATFORMS = frozenset({"local", "api_server", "moe", "cron", "webhook"})
+
+    def _quiet_past_idle_limit(self, entry: SessionEntry) -> bool:
+        """A chat app's conversation whose last real message is older than the configured idle limit.
+        Never a route with a turn in flight. Every unreadable value answers "not idle", the branch that
+        changes nothing."""
+        try:
+            hours = float(getattr(self.config, "idle_new_conversation_hours", 0) or 0)
+        except (TypeError, ValueError):
+            return False
+        if not hours > 0:
+            return False
+        origin = getattr(entry, "origin", None)
+        platform = getattr(entry, "platform", None) or getattr(origin, "platform", None)
+        name = getattr(platform, "value", None)
+        if not isinstance(name, str) or not name or name in self._IDLE_EXEMPT_PLATFORMS:
+            return False
+        if getattr(entry, "active_turn_token", None):
+            return False
+        updated = getattr(entry, "updated_at", None)
+        if not isinstance(updated, datetime):
+            return False
+        now = _now()
+        if (updated.tzinfo is None) != (now.tzinfo is None):
+            return False
+        return now - updated > timedelta(hours=hours)
 
     def _update_entry(self, session_key: str, mutate) -> bool:
         """Apply ``mutate(entry)`` under ``_lock`` and full-save; False when the entry is missing

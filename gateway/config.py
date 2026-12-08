@@ -684,6 +684,11 @@ class GatewayConfig:
     streaming: StreamingConfig = field(default_factory=StreamingConfig)
     # Prune SessionEntry records older than this (a resumed chat gets a fresh session). 0 = off.
     session_store_max_age_days: int = 90
+    # Memoe: a messaging conversation quiet for this many hours starts a fresh session on the next message
+    # (reset reason "idle": no notice to the person; the agent is told where the earlier one is). 0 = off,
+    # which is upstream's behaviour since timed resets were retired. Not the retired ``session_reset`` block:
+    # that one still carries upstream's "no longer applied" notice.
+    idle_new_conversation_hours: float = 0.0
     profile_routes: list = field(default_factory=list)  # gateway/profile_routing.py
     # Runtime-only, never serialized: True only when ``load_gateway_config()`` built this config from
     # the profile home's config.yaml/.env. Explicit ``gateway --config <file>`` and programmatic configs
@@ -740,6 +745,7 @@ class GatewayConfig:
             **{name: getattr(self, name) for name in self._SCALAR_DICT_FIELDS},
             "streaming": self.streaming.to_dict(),
             "session_store_max_age_days": self.session_store_max_age_days,
+            "idle_new_conversation_hours": self.idle_new_conversation_hours,
             "profile_routes": [
                 {k: v for k, v in asdict(r).items() if k != "user_id" or v is not None}
                 if is_dataclass(r) and not isinstance(r, type) else r
@@ -839,6 +845,7 @@ class GatewayConfig:
             unauthorized_dm_decline_message=str(data.get("unauthorized_dm_decline_message") or "").strip(),
             streaming=StreamingConfig.from_dict(data.get("streaming", {})),
             session_store_max_age_days=session_store_max_age_days,
+            idle_new_conversation_hours=bounded_float("idle_new_conversation_hours", 0.0, 0.0, 24.0 * 365),
             profile_routes=parse_profile_routes(data.get("profile_routes") or []),
         )
 

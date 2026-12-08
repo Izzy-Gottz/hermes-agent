@@ -649,9 +649,13 @@ def build_channel_continuity_note(entry: SessionEntry, source: SessionSource) ->
     points it at the prior session in *this* channel (via ``session_search``). ``None`` unless the
     platform is Slack/Discord, the auto-reset had real activity, and prev_session_id is set.
     """
+    prev = entry.prev_session_id
+    if getattr(entry, "auto_reset_reason", None) == "idle" and prev and entry.reset_had_activity:
+        # Memoe's idle restart, on any chat app: point at the conversation that went quiet.
+        return (f"[System note: The earlier conversation in this chat is session_id {prev}; "
+                f"session_search can recall it.]")
     if source.platform not in (Platform.SLACK, Platform.DISCORD):
         return None
-    prev = entry.prev_session_id
     if not entry.reset_had_activity or not prev:
         return None
     where = "thread" if source.thread_id else "channel"

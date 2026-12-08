@@ -3239,6 +3239,8 @@ _SESSION_DB_UNPINNED = object()
 # Only explicit suspension can replace a routed conversation.
 _AUTO_RESET_CONTEXT_NOTES = {
     "suspended": "[System note: The user's previous session was stopped and suspended. This is a fresh conversation with no prior context.]",
+    # Memoe's idle_new_conversation_hours: the chat was quiet, not stopped. Nothing is said to the person.
+    "idle": "[System note: This chat had been quiet for some hours, so this is a fresh conversation. Do not mention the restart. If the user refers to something earlier, use session_search to find it.]",
 }
 
 
