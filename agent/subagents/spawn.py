@@ -392,6 +392,8 @@ def _build_child_agent(
             effective_requested_provider=rt.get("requested_provider"),
         )
     child._print_fn = getattr(parent_agent, "_print_fn", None)
+    # An inherited launch key stays the child's credential too (#142362); a different key never matches it.
+    child._launch_api_key = getattr(parent_agent, "_launch_api_key", None)
     # Recipient grounding: the goal is the parent MODEL's words, so it can refuse
     # a recipient but never name one; the person's words from the parent's turn
     # travel with the helper (agent/recipient_grounding.py).

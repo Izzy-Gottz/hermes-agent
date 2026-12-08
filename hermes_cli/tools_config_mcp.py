@@ -73,17 +73,19 @@ def _apply_mcp_checklist(server_name: str, tools_cfg: dict, tool_names: list[str
 
 
 def _configure_mcp_tools_interactive(config: dict):
-    """Probe each MCP server for its tools, show a per-server curses checklist, and write the result
-    back as ``tools.exclude`` / ``tools.include`` entries in config.yaml."""
+    """Probe each MCP server (config and plugin) for its tools, show a per-server curses checklist,
+    and persist changes via ``save_mcp_server_tools_filter``."""
     from hermes_cli.curses_ui import curses_checklist
+    from hermes_cli.mcp_config import save_mcp_server_tools_filter, server_configs_with_sources
     from hermes_cli.tools_config import save_config
 
-    mcp_servers = config.get("mcp_servers") or {}
+    native_servers = config.get("mcp_servers") if isinstance(config.get("mcp_servers"), dict) else {}
+    mcp_servers, plugins = server_configs_with_sources(native_servers)
     if not mcp_servers:
         _print_info("No MCP servers configured.")
         return
 
-    from tools.mcp.common import mcp_server_enabled
+    from tools.mcp.state import mcp_server_enabled
 
     enabled_names = [k for k, v in mcp_servers.items() if isinstance(v, dict) and mcp_server_enabled(v)]
     if not enabled_names:
@@ -114,13 +116,13 @@ def _configure_mcp_tools_interactive(config: dict):
     print()
 
     any_changes = False
+    native_changes = False
     for server_name, tools in server_tools.items():
         if not tools:
             _print_info(f"  {server_name}: no tools found")
             continue
 
-        tools_cfg = mcp_servers.get(server_name, {}).get("tools") or {}
-        # ``include: []`` is an explicit block-all whitelist, not "unfiltered" (#12865).
+        tools_cfg = dict(mcp_servers.get(server_name, {}).get("tools") or {})
         include_raw, exclude_raw = tools_cfg.get("include"), tools_cfg.get("exclude")
         include_set = {str(p) for p in include_raw} if isinstance(include_raw, list) else None
         exclude_set = {str(p) for p in exclude_raw or []} or None
@@ -140,14 +142,35 @@ def _configure_mcp_tools_interactive(config: dict):
             _print_info(f"  {server_name}: no changes")
             continue
 
-        tools_cfg = mcp_servers.setdefault(server_name, {}).setdefault("tools", {})
         _apply_mcp_checklist(server_name, tools_cfg, tool_names, chosen, include_set, exclude_set, match)
+        if plugins.get(server_name):
+            saved_filter = save_mcp_server_tools_filter(
+                server_name,
+                include=tools_cfg.get("include"),
+                exclude=tools_cfg.get("exclude"),
+            )
+            plugins_cfg = config.setdefault("plugins", {})
+            tools_map = plugins_cfg.setdefault("mcp_tools", {})
+            if saved_filter:
+                existing = dict(tools_map.get(server_name) or {}) if isinstance(tools_map.get(server_name), dict) else {}
+                existing.pop("include", None)
+                existing.pop("exclude", None)
+                tools_map[server_name] = {**existing, **saved_filter}
+            elif isinstance(tools_map.get(server_name), dict):
+                tools_map[server_name].pop("include", None)
+                tools_map[server_name].pop("exclude", None)
+                if not tools_map[server_name]:
+                    tools_map.pop(server_name, None)
+        else:
+            config.setdefault("mcp_servers", {}).setdefault(server_name, {})["tools"] = tools_cfg
+            native_changes = True
 
         _print_success(f"  {server_name}: {len(chosen)} enabled, {len(tools) - len(chosen)} disabled")
         any_changes = True
 
-    if any_changes:
+    if native_changes:
         save_config(config)
+    if any_changes:
         print()
         print(color("  ✓ MCP tool configuration saved", Colors.GREEN))
     else:

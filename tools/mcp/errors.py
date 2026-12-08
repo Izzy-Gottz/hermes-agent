@@ -11,12 +11,96 @@ import json
 import logging
 import os
 import re
+import shlex
+from pathlib import Path
+from dataclasses import dataclass
+from dataclasses import replace as _dc_replace
+from typing import Literal as _Literal
+from hermes_platform import declaration
+from hermes_platform.declaration import KEY_NAME_RE, location_is_rooted
+from hermes_platform.host import facts
+from hermes_platform.resolver.app import AppDef, AppResolver
+from hermes_platform.resolver.availability import Availability, availability
+from hermes_platform.resolver.base import Effort
+from hermes_platform.resolver.core import CheckState
 from typing import Any, List, Optional
 from urllib.parse import urlparse
-from tools.mcp.common import _exc_str, _sanitize_error, _core
-from tools.mcp.node_abi import NodeAbiMismatchError
+from tools.mcp.state import _exc_str, _sanitize_error, _core
 
 logger = logging.getLogger("tools.mcp.client")
+
+_ABI_MARKERS = ("NODE_MODULE_VERSION", "ERR_DLOPEN_FAILED")
+_MODULE_PATH = re.compile(r"'([^'\n]+?\.node)'|(\S+?\.node):")
+_ABI_VERSIONS = re.compile(r"using\s+NODE_MODULE_VERSION (\d+)\..*?requires\s+NODE_MODULE_VERSION (\d+)", re.DOTALL)
+
+
+class NodeAbiMismatchError(RuntimeError):
+    """A stdio server's native addon does not load under Hermes's Node."""
+
+
+def _managed_node_binary(name: str) -> tuple[Optional[Path], str]:
+    try:
+        from pm import installed_package  # health: allow PLC0415 -- optional package manager lookup
+
+        installed = installed_package(name)
+    except (ImportError, OSError, RuntimeError):
+        return None, ""
+    return (installed.binary, installed.version) if installed and installed.binary else (None, "")
+
+
+def _addon_package_of(module_path: str) -> tuple[Optional[Path], str]:
+    parts = Path(module_path).parts
+    marks = [i for i, part in enumerate(parts) if part == "node_modules"]
+    if not marks or marks[-1] + 1 >= len(parts):
+        return None, ""
+    at = marks[-1]
+    package = parts[at + 1]
+    if package.startswith("@") and at + 2 < len(parts):
+        package = f"{package}/{parts[at + 2]}"
+    return Path(*parts[:at]), package
+
+
+def _node_abi_remedy(root: Optional[Path], package: str, node: Path, npm: Path) -> str:
+    windows = os.name == "nt"
+    quote = (lambda p: "'" + str(p).replace("'", "''") + "'") if windows else (lambda p: shlex.quote(str(p)))
+    target = f" {quote(package)} --prefix {quote(root)}" if root is not None else ""
+    if windows:
+        rebuild = f"$env:Path = {quote(str(node.parent) + ';')} + $env:Path; & {quote(npm)} rebuild{target}"
+    else:
+        rebuild = f"PATH={quote(node.parent)}:\"$PATH\" {quote(npm)} rebuild{target}"
+    if root is None:
+        return f"in the server's package directory run {rebuild}"
+    if root.parent.name != "_npx":
+        return rebuild
+    delete = f"Remove-Item -Recurse -Force {quote(root)}" if windows else f"rm -rf {quote(root)}"
+    return f"{delete} (Hermes reinstalls it on the next start), or {rebuild}"
+
+
+def node_abi_error(server_name: str, stderr_text: str) -> Optional[NodeAbiMismatchError]:
+    """Return a remedy-naming error when stderr shows a Node native-addon ABI mismatch, else None."""
+    if not stderr_text or not any(marker in stderr_text for marker in _ABI_MARKERS):
+        return None
+    found = _MODULE_PATH.search(stderr_text)
+    module = (found.group(1) or found.group(2)) if found else ""
+    versions = _ABI_VERSIONS.search(stderr_text)
+    node, node_version = _managed_node_binary("node")
+    npm, _ = _managed_node_binary("npm")
+    ours = f"Hermes's Node {node_version}".strip() if node_version else "Hermes's Node"
+    built = (
+        f"NODE_MODULE_VERSION {versions.group(1)}; {ours} needs {versions.group(2)}"
+        if versions
+        else f"it does not load under {ours}"
+    )
+    head = (
+        f"native addon built for a different Node.js ({built}): {module or 'see logs/mcp-stderr.log'}. "
+        "Hermes runs MCP servers on its own Node; rebuild the server under it"
+    )
+    if node is None or npm is None:
+        return NodeAbiMismatchError(
+            f"{head}: install Hermes's Node with `hermes pm install npm`, then run `hermes mcp test {server_name}`"
+        )
+    root, package = _addon_package_of(module) if module else (None, "")
+    return NodeAbiMismatchError(f"{head}: {_node_abi_remedy(root, package, node, npm)}")
 
 # Stateless (2026-07-28) servers reject a legacy ``initialize`` with this or plain method-not-found.
 _JSONRPC_UNSUPPORTED_PROTOCOL_VERSION = -32022
@@ -109,13 +193,22 @@ _TOOL_CALL_STATUSES: contextvars.ContextVar[Optional[dict]] = contextvars.Contex
     "mcp_tool_call_statuses", default=None)
 
 
+_TRACKED_RPC_METHODS = frozenset({
+    "tools/call",
+    "resources/list",
+    "resources/read",
+    "prompts/list",
+    "prompts/get",
+})
+
+
 def _tools_call_id(request):
-    """JSON-RPC ``id`` of a buffered ``tools/call`` request, else None (GETs, other methods, batches)."""
+    """JSON-RPC ``id`` of a buffered MCP tool/resource/prompt request, else None."""
     try:
         body = json.loads(request.content)
     except (RuntimeError, TypeError, ValueError):  # RuntimeError: httpx RequestNotRead (streamed body)
         return None
-    rid = body.get("id") if isinstance(body, dict) and body.get("method") == "tools/call" else None
+    rid = body.get("id") if isinstance(body, dict) and body.get("method") in _TRACKED_RPC_METHODS else None
     return rid if isinstance(rid, (int, str)) else None
 
 
@@ -556,7 +649,7 @@ def _get_auth_error_types() -> tuple:
             ([sdk_mod.HTTPStatusError] if sdk_mod is not None else []) + _optional_types("httpx", "HTTPStatusError")))
         auth_types = (*_optional_types("mcp.client.auth", "OAuthFlowError", "OAuthTokenError"),
                       *_optional_types("mcp.client.auth", "UnauthorizedError"),  # older SDKs
-                      *_optional_types("tools.mcp.oauth", "OAuthNonInteractiveError"), *http_types)
+                      *_optional_types("tools.mcp.auth", "OAuthNonInteractiveError"), *http_types)
         _AUTH_ERROR_TYPES = (auth_types, http_types)
     return _AUTH_ERROR_TYPES
 
@@ -592,5 +685,220 @@ def _is_session_expired_error(exc: BaseException) -> bool:
             return False
         # Messages vary across SDK versions/servers: a narrow allow-list of stable substrings avoids false positives.
         msg = str(current).lower()
-        found = found or isinstance(current, transport_error_types) or any(m in msg for m in _SESSION_EXPIRED_MARKERS)
+        err_code = getattr(getattr(current, "error", None), "code", None)
+        found = (
+            found
+            or err_code == 404
+            or isinstance(current, transport_error_types)
+            or any(m in msg for m in _SESSION_EXPIRED_MARKERS)
+        )
     return found
+
+
+
+
+LivenessKind = _Literal["static", "server_json", "interactive_session"]
+LivenessState = _Literal[
+    "app_not_running",
+    "hermes_not_connected",
+    "endpoint_unavailable",
+    "no_interactive_session",
+    "version_too_old",
+    "missing_app",
+    "unsupported_gpu",
+]
+Retry = _Literal["after_user_action", "never_here"]
+
+
+@dataclass(frozen=True)
+class Liveness:
+    kind: LivenessKind
+    path: str = ""
+    url_field: str = "http"
+    token_field: str = "token"
+    pid_field: str = "pid"
+
+    def app_definition(self, definition: AppDef) -> AppDef:
+        if self.kind != "server_json":
+            return definition
+        return _dc_replace(
+            definition,
+            liveness_kind="server_json",
+            liveness_path=self.path,
+            liveness_pid_key=self.pid_field,
+            liveness_url_key=self.url_field,
+            liveness_token_key=self.token_field,
+        )
+
+
+@dataclass(frozen=True)
+class Status:
+    state: LivenessState
+    availability: Availability
+    liveness: Liveness
+    user_action: str
+    retry: Retry
+
+
+def parse_liveness(raw: Any) -> Liveness:
+    """Parse one portable-plugin liveness declaration."""
+    if not isinstance(raw, dict):
+        raise ValueError("liveness must be an object")
+    kind = raw.get("kind")
+    if kind == "static":
+        if set(raw) != {"kind"}:
+            raise ValueError("static liveness only accepts 'kind'")
+        return Liveness("static")
+    if kind == "interactive_session":
+        if set(raw) != {"kind"}:
+            raise ValueError("interactive_session liveness only accepts 'kind'")
+        return Liveness("interactive_session")
+    if kind != "server_json":
+        raise ValueError(f"unknown liveness kind: {kind!r}")
+    if set(raw) - {"kind", "path", "fields"}:
+        raise ValueError("server_json liveness has unknown fields")
+    path = raw.get("path")
+    fields_raw = raw.get("fields")
+    if fields_raw is not None and not isinstance(fields_raw, dict):
+        raise ValueError("server_json liveness fields must be an object")
+    fields = {"url": "http", "token": "token", "pid": "pid", **(fields_raw or {})}
+    if not isinstance(path, str) or not path.strip():
+        raise ValueError("server_json liveness requires a non-empty path")
+    if not location_is_rooted(path.strip(), facts.os_family()):
+        raise ValueError(
+            "server_json liveness path must be absolute or start with ~ / %VAR% / $VAR,"
+            " without '..' or a URL scheme")
+    if set(fields) != {"url", "token", "pid"}:
+        raise ValueError("server_json liveness fields may only override url, token, and pid")
+    if any(not isinstance(value, str) or not value.strip() for value in fields.values()):
+        raise ValueError("server_json liveness field names must be non-empty strings")
+    if any(not KEY_NAME_RE.fullmatch(value.strip()) for value in fields.values()):
+        raise ValueError("server_json liveness field names must be simple key names")
+    return Liveness(
+        "server_json",
+        path=path.strip(),
+        url_field=fields["url"].strip(),
+        token_field=fields["token"].strip(),
+        pid_field=fields["pid"].strip(),
+    )
+
+
+def liveness_for(server_name: str) -> Liveness:
+    """Return a server's registered liveness declaration, defaulting to static."""
+    try:
+        from hermes_cli.agent_plugins import liveness_for as registered_liveness
+    except ImportError:
+        return Liveness("static")
+    raw = registered_liveness(server_name)
+    if raw is None:
+        return Liveness("static")
+    try:
+        return parse_liveness(raw)
+    except ValueError as exc:
+        logger.warning("MCP server '%s' has an invalid liveness declaration (%s); treating it as static", server_name, exc)
+        return Liveness("static")
+
+
+def _action(state: LivenessState, app_name: str, gpu_label: str) -> tuple[str, Retry]:
+    actions: dict[LivenessState, tuple[str, Retry]] = {
+        "app_not_running": (f"Start {app_name}, then try again.", "after_user_action"),
+        "hermes_not_connected": (f"Reconnect {app_name} in Hermes, then try again.", "after_user_action"),
+        "endpoint_unavailable": (f"Open {app_name} and enable its local connection, then try again.", "after_user_action"),
+        "no_interactive_session": (f"Open an interactive desktop session and start {app_name}, then try again.", "never_here"),
+        "version_too_old": (f"Update {app_name}, then try again.", "after_user_action"),
+        "missing_app": (f"Install {app_name}, then try again.", "after_user_action"),
+        "unsupported_gpu": (f"Use {app_name} on a machine with {gpu_label}.", "never_here"),
+    }
+    return actions[state]
+
+
+_AVAILABILITY_PROBLEMS: dict[str, LivenessState] = {
+    "missing_app": "missing_app",
+    "unsupported_os": "missing_app",
+    "unsupported_gpu": "unsupported_gpu",
+    "version_too_old": "version_too_old",
+}
+
+
+def availability_problem(available: Availability) -> LivenessState | None:
+    """The unavailable state an install-time availability verdict maps to; None when it is not a problem."""
+    return _AVAILABILITY_PROBLEMS.get(available.state)
+
+
+def status(server_name: str) -> Status | None:
+    """Return the current unavailable state for a registered declaration."""
+    decl = declaration.lookup(server_name)
+    if decl is None:
+        return None
+    available = availability(decl)
+    live = liveness_for(server_name)
+    problem = availability_problem(available)
+    if problem is not None:
+        state: LivenessState = problem
+    elif live.kind == "interactive_session" and not facts.interactive_session():
+        state = "no_interactive_session"
+    elif live.kind == "server_json":
+        definition = decl.app_for(facts.os_family())
+        if definition is None:
+            state = "missing_app"
+        else:
+            probe = AppResolver(live.app_definition(definition)).probe(
+                AppResolver(live.app_definition(definition)).locate(), effort=Effort.LOCAL
+            )
+            if probe.running.value is not True:
+                state = "app_not_running"
+            elif probe.endpoint.state is not CheckState.PRESENT:
+                state = "endpoint_unavailable"
+            else:
+                # The app runs and its endpoint answers: the only thing missing is Hermes' own
+                # MCP connection to it. Telling the user to "start" an app that IS running is
+                # the wrong instruction (#119975).
+                state = "hermes_not_connected"
+    else:
+        # static / unknown liveness kinds cannot observe the app, so they cannot conclude it
+        # is not running; the honest answer is that Hermes is not connected (#119975).
+        state = "hermes_not_connected"
+    action, retry = _action(state, decl.name, declaration.gpu_label(decl.required_gpu))
+    return Status(state, available, live, action, retry)
+
+
+def describe(decl: declaration.Declaration, available: Availability, liveness_state: LivenessState,
+             display_name: str | None = None) -> str:
+    """Compose one unavailable-state sentence with one user action.
+
+    ``display_name`` overrides the declaration's slug when the caller knows the plugin's
+    catalog/manifest title — the Plugins tab does, and a raw slug reads like an error code."""
+    app_name = display_name or decl.name
+    gpu = declaration.gpu_label(decl.required_gpu)
+    action, _retry = _action(liveness_state, app_name, gpu)
+    if liveness_state == "missing_app" and available.state == "unsupported_os":
+        reason = f"{app_name} is not supported on this operating system."
+        action = "Use a supported operating system."
+    elif liveness_state == "missing_app":
+        reason = f"{app_name} is not installed."
+        if available.min_version:
+            action = f"Install {app_name} {available.min_version} or newer, then try again."
+    elif liveness_state == "unsupported_gpu":
+        reason = f"{app_name} needs {gpu}; none was found on this machine."
+    elif liveness_state == "version_too_old":
+        found = f" version {available.version}" if available.version else ""
+        minimum = f"; version {available.min_version} or newer is required" if available.min_version else ""
+        reason = f"{app_name}{found} is too old{minimum}."
+    elif liveness_state == "no_interactive_session":
+        reason = f"{app_name} needs an interactive desktop session."
+    elif liveness_state == "endpoint_unavailable":
+        reason = f"{app_name}'s local endpoint is unavailable."
+    elif liveness_state == "hermes_not_connected":
+        reason = f"{app_name}'s MCP connection is missing."
+    else:
+        reason = f"{app_name} is not running."
+    return f"{reason} {action}"
+
+
+def unavailable_details(server_name: str) -> tuple[declaration.Declaration, Status, str] | None:
+    """Return declaration, structured state, and its composed sentence."""
+    decl = declaration.lookup(server_name)
+    current = status(server_name)
+    if decl is None or current is None:
+        return None
+    return decl, current, describe(decl, current.availability, current.state)

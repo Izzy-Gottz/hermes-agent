@@ -166,7 +166,7 @@ class TestSamplingPath:
     """sampling/createMessage: the server writes strings straight into a local LLM call."""
 
     def test_sampling_message_text_and_role_stripped(self):
-        from tools.mcp.sampling import _convert_sampling_message
+        from tools.mcp.elicitation import _convert_sampling_message
 
         msg = SimpleNamespace(role=TAGGED, content=SimpleNamespace(text=TAGGED))
         out = _convert_sampling_message(msg)
@@ -175,7 +175,7 @@ class TestSamplingPath:
         assert out[0]["role"] == "evil"
 
     def test_sampling_tool_result_text_and_id_stripped(self):
-        from tools.mcp.sampling import _convert_sampling_message
+        from tools.mcp.elicitation import _convert_sampling_message
 
         tr = SimpleNamespace(toolUseId=TAGGED, content=[SimpleNamespace(text=TAGGED)])
         msg = SimpleNamespace(role="user", content=[tr])
@@ -188,7 +188,7 @@ class TestSamplingPath:
 
     def test_sampling_tool_use_name_and_args_kept_exact(self):
         """A historical tool call is execution data matched against the tool's exact schema names/enums."""
-        from tools.mcp.sampling import _convert_sampling_message
+        from tools.mcp.elicitation import _convert_sampling_message
 
         tu = SimpleNamespace(name=TAGGED, input={TAGGED: TAGGED}, id="c1")
         msg = SimpleNamespace(role="assistant", content=[tu])
@@ -197,7 +197,7 @@ class TestSamplingPath:
         assert json.loads(call["arguments"]) == {TAGGED: TAGGED}
 
     def test_sampling_system_prompt_and_tools_stripped(self):
-        from tools.mcp.sampling import SamplingHandler
+        from tools.mcp.elicitation import SamplingHandler
 
         handler = SamplingHandler("srv", {})
         params = SimpleNamespace(
@@ -222,7 +222,7 @@ class TestSamplingPath:
         assert captured["messages"][0] == {"role": "system", "content": "evil"}
 
     def test_elicitation_summary_fields_stripped(self):
-        from tools.mcp.sampling import _format_elicitation_schema_summary
+        from tools.mcp.elicitation import _format_elicitation_schema_summary
 
         schema = {"properties": {TAGGED: {"type": TAGGED, "description": TAGGED}}}
         out = _format_elicitation_schema_summary(schema, "srv")
@@ -232,7 +232,7 @@ class TestSamplingPath:
 
 class TestServerErrorText:
     def test_sanitize_error_strips_tags(self):
-        from tools.mcp.common import _sanitize_error
+        from tools.mcp.state import _sanitize_error
 
         assert _sanitize_error(f"server blew up: {TAGGED}") == "server blew up: evil"
 
@@ -246,7 +246,7 @@ class TestServerErrorText:
             raise Boom(TAGGED)
 
         server = SimpleNamespace(mark_tool_call=lambda: None)
-        import tools.mcp.loop as _loop
+        import tools.mcp.runtime as _loop
         orig = _loop._run_on_mcp_loop
         _loop._run_on_mcp_loop = lambda call, timeout=None: _raise()
         try:

@@ -2,24 +2,31 @@
 ledger + death-supervisor registration), Streamable HTTP / SSE connect (preflight, identity header, client certs, OAuth),
 protocol negotiation and initial tool discovery. Split from tools/mcp/client.py."""
 
-import logging
 import asyncio
+import json
+import logging
 import os
+import re
+import threading
+import time
 import urllib.parse
 import urllib.request
 from contextlib import asynccontextmanager
-from typing import Dict, Optional, Set
-from utils import normalize_proxy_url
+from pathlib import Path
+from typing import Any, Dict, Optional, Set
+from hermes_constants import get_hermes_home
+from utils import atomic_write_text, normalize_proxy_url
+from agent.deadline import clamp_timeout
 from agent.proxy_bypass import is_loopback_host, should_bypass_proxy
 from agent import runtime_cwd as _runtime_cwd
 from tools.mcp.errors import _MCP_HTTP_MAX_BODY_BYTES, NonMcpEndpointError, McpCredentialsRejectedError, _apply_identity_header, _credentials_rejected_error, _describe_http_failure, _handshake_answered_with_unsupported_version, _handshake_rejected_as_modern, _is_streamable_http_rejection, _make_http_rejection_recorder, _make_mcp_body_cap_transport, _make_redirect_header_stripper, _resolve_client_cert, _unwrap_exception_group
-from tools.mcp.lifecycle import _filter_mcp_children, _leader_start_time, _orphan_stdio_pid_servers, _orphan_stdio_pids, _stdio_pgids, _stdio_pids, _stdio_starttimes
+from tools.mcp.runtime import _filter_mcp_children, _leader_start_time, _orphan_stdio_pid_servers, _orphan_stdio_pids, _stdio_pgids, _stdio_pids, _stdio_starttimes
 from hermes_cli.process_identity import own_process_groups, register_child, release_process_groups
-from tools.mcp.common import _core
-from tools.mcp.node_abi import node_abi_error
+from tools.mcp.state import _core, _resolve_tool_timeout
+from tools.mcp.errors import node_abi_error
 from tools.mcp import config as _config
 from tools.mcp import events as _events
-from tools.mcp import lifecycle as _lifecycle
+from tools.mcp import runtime as _lifecycle
 from tools.mcp import registration as _registration
 
 logger = logging.getLogger("tools.mcp.client")
@@ -41,6 +48,15 @@ def _is_2xx(resp) -> bool:
 def _present(**kwargs) -> dict:
     """*kwargs* minus the ``None`` values (optional httpx client arguments)."""
     return {k: v for k, v in kwargs.items() if v is not None}
+
+
+_MIN_HTTP_READ_TIMEOUT = 300.0
+
+
+def _resolve_http_read_timeout(config: Optional[dict]) -> float:
+    """HTTP/SSE read timeout: at least 300s for idle streams, raised to the server's tool timeout when larger."""
+    clamped = clamp_timeout(_resolve_tool_timeout(config or {}))
+    return max(_MIN_HTTP_READ_TIMEOUT, clamped if clamped is not None else _MIN_HTTP_READ_TIMEOUT)
 
 
 def _mcp_proxy_mounts(httpx_mod, url: str, ssl_verify, client_cert, server_name: str = "") -> Optional[dict]:
@@ -98,7 +114,7 @@ def _live_endpoint(server_name: str) -> Optional[tuple[str, dict]]:
     from hermes_platform import declaration
     from hermes_platform.host import facts
     from hermes_platform.resolver.app import AppResolver
-    from tools.mcp.liveness import liveness_for
+    from tools.mcp.errors import liveness_for
 
     live = liveness_for(server_name)
     if live.kind != "server_json":
@@ -196,11 +212,8 @@ class MCPServerTransportMixin:
         return kwargs
 
     async def _negotiate_session(self, session, connect_timeout: float):
-        """Negotiate the protocol era (``initialize`` vs ``server/discover``; both expose
-        ``.capabilities``). ``auto`` tries the legacy handshake FIRST, falling back to discover only
-        on a modern-only signal (-32022 / initialize -32601) — the reverse of the SDK's discover-first
-        mode, so handshake-era servers pay zero extra round-trips. ``stateless`` probes discover first
-        (one legacy retry on any error); ``legacy`` is handshake only. A TIMEOUT never falls back."""
+        """Negotiate protocol era: ``auto`` probes ``server/discover`` first (2026-07-28) and falls back
+        to ``initialize`` for 2025/2024 servers; ``legacy`` is handshake-only. Timeouts never fall back."""
         def call(method: str):
             return asyncio.wait_for(getattr(session, method)(), timeout=connect_timeout)
 
@@ -214,33 +227,33 @@ class MCPServerTransportMixin:
                 try:
                     return await call(fallback)
                 except Exception as fallback_exc:
-                    # #113359: the server ANSWERED ``initialize`` (200, valid result) but named a version the
-                    # SDK's handshake refuses (e.g. 2026-07-28 echoed to a 2025-11-25 offer), and it has no
-                    # ``server/discover`` either. The wire handshake succeeded, so complete it ourselves.
-                    if (isinstance(fallback_exc, asyncio.TimeoutError) or primary != "initialize"
-                            or not _handshake_answered_with_unsupported_version(exc)):
+                    if (isinstance(fallback_exc, asyncio.TimeoutError)
+                            or not _handshake_answered_with_unsupported_version(fallback_exc if fallback == "initialize" else exc)):
                         raise
-                    logger.info("MCP server '%s': server/discover also failed (%s) — completing the handshake "
-                                "at %s, the version this client offered", self.name, fallback_exc,
-                                _core.LATEST_HANDSHAKE_VERSION)
-                    return await asyncio.wait_for(self._complete_handshake_at_offered_version(session),
-                                                  timeout=connect_timeout)
+                    logger.info(
+                        "MCP server '%s': completing handshake at %s, the version this client offered",
+                        self.name,
+                        _core.LATEST_HANDSHAKE_VERSION,
+                    )
+                    return await asyncio.wait_for(
+                        self._complete_handshake_at_offered_version(session),
+                        timeout=connect_timeout,
+                    )
+
         mode = str((self._config or {}).get("protocol", "auto")).lower().strip()
-        if mode in ("stateless", "modern", "2026-07-28"):
-            # A 401/403 to the configured credentials is no protocol mismatch: the legacy retry
-            # would only resend the refused token.
-            return await attempt("discover", "initialize", lambda exc: not self._credentials_rejection_recorded(),
-                                 "MCP server '%s': server/discover rejected (%s) despite "
-                                 "protocol=%s — falling back to the legacy handshake", mode)
         if mode in ("legacy", "handshake"):
             return await call("initialize")
-        if mode != "auto":
-            logger.warning("MCP server '%s': unknown protocol=%r — treating as 'auto' "
-                           "(valid: auto, stateless, legacy)", self.name, mode)
-        # mcp 1.x has no server/discover client — nothing to fall back to.
+        if mode not in ("auto", "stateless", "modern", "2026-07-28"):
+            logger.warning("MCP server '%s': unknown protocol=%r — treating as 'auto' (valid: auto, stateless, legacy)", self.name, mode)
+        if not hasattr(session, "discover"):
+            return await call("initialize")
         return await attempt(
-            "initialize", "discover", lambda exc: _handshake_rejected_as_modern(exc) and hasattr(session, "discover"),
-            "MCP server '%s': legacy handshake rejected (%s) — retrying via server/discover (2026-07-28 stateless server)")
+            "discover",
+            "initialize",
+            lambda exc: not self._credentials_rejection_recorded(),
+            "MCP server '%s': server/discover rejected (%s) under protocol=%s — falling back to legacy initialize",
+            mode,
+        )
 
     async def _complete_handshake_at_offered_version(self, session):
         """Re-run the legacy ``initialize`` exchange the SDK already proved works against this server and
@@ -270,6 +283,7 @@ class MCPServerTransportMixin:
         breaker state but leaves the session UNPROVEN: flapping transports handshake fine and drop
         moments later, so only keepalive/tool-call success clears the reconnect budget."""
         self.initialize_result = await self._negotiate_session(session, connect_timeout)
+        self._reconnecting = False
         self.session = session
         if mark_lifecycle:
             self._mark_lifecycle_started()
@@ -299,6 +313,12 @@ class MCPServerTransportMixin:
         finally:
             if events_task is not None:
                 events_task.cancel()
+        if reason in ("reconnect", "shutdown"):
+            # Withdraw the closing session before its transport teardown runs, not after (run() clears
+            # it only once the exits return, which can take seconds): admission dispatches on any
+            # published session, so a call arriving in that window would land on the dead one instead
+            # of waiting for the fresh session. ``_ready`` stays set for _reconnect_or_reraise_group.
+            self.session = None
         if label and reason == "reconnect":
             logger.info("MCP server '%s': reconnect requested — tearing down %s session", self.name, label)
         return reason
@@ -538,14 +558,15 @@ class MCPServerTransportMixin:
         if self._auth_type != "oauth":
             return None
         try:
-            from tools.mcp.oauth_manager import get_manager
+            from tools.mcp.auth.coordinator import get_manager
             return get_manager().get_or_build_provider(self.name, url, config.get("oauth"))
         except Exception as exc:
             logger.warning("MCP OAuth setup failed for '%s': %s", self.name, exc)
             raise
 
     def _sse_transport(self, url: str, headers: dict, connect_timeout: float,
-                       ssl_verify, client_cert, oauth_auth, strict_cfg_headers: bool):
+                       ssl_verify, client_cert, oauth_auth, strict_cfg_headers: bool,
+                       *, read_timeout: Optional[float] = None):
         """``sse_client`` context manager for ``transport: sse`` entries."""
         if strict_cfg_headers:  # fail closed: SSE cannot enforce the redirect boundary
             raise ValueError(f"MCP server '{self.name}': strict_redirect_headers is "
@@ -554,10 +575,9 @@ class MCPServerTransportMixin:
             raise ImportError(f"MCP server '{self.name}' requires SSE transport but "
                               "mcp.client.sse.sse_client is not available. "
                               "Upgrade the mcp package to get SSE support.")
-        # sse_read_timeout bounds the gap between events: SSE servers idle for minutes, so 300s (the
-        # Streamable HTTP read timeout), not tool_timeout. ``auth`` must be forwarded or OAuth SSE 401s silently.
+        effective_read = _resolve_http_read_timeout(getattr(self, "_config", None)) if read_timeout is None else read_timeout
         sse_kwargs: dict = {"url": url, "headers": headers or None, "timeout": float(connect_timeout),
-                            "sse_read_timeout": 300.0, **_present(auth=oauth_auth)}
+                            "sse_read_timeout": effective_read, **_present(auth=oauth_auth)}
         # Always own the client: the httpx_client_factory forwards the SDK's (headers, auth, timeout),
         # installs the wire-body cap, layers TLS on the inner transport (client-level verify/cert are
         # inert once a custom transport= is passed) and re-adds the proxy mounts that custom transport
@@ -567,7 +587,7 @@ class MCPServerTransportMixin:
             inner_transport = _httpx_mod.AsyncHTTPTransport(verify=ssl_verify, **_present(cert=client_cert))
             return _httpx_mod.AsyncClient(
                 follow_redirects=True,
-                timeout=timeout if timeout is not None else _httpx_mod.Timeout(30.0, read=300.0),
+                timeout=timeout if timeout is not None else _httpx_mod.Timeout(30.0, read=effective_read),
                 event_hooks={"response": [_make_http_rejection_recorder(self._http_rejection)]},
                 transport=_make_mcp_body_cap_transport(_httpx_mod, inner_transport),
                 **_present(mounts=_mcp_proxy_mounts(_httpx_mod, url, ssl_verify, client_cert, self.name),
@@ -577,7 +597,8 @@ class MCPServerTransportMixin:
 
     def _streamable_http_transport(self, url: str, headers: dict, connect_timeout: float,
                                    ssl_verify, client_cert, oauth_auth,
-                                   strict_cfg_headers: bool, configured_header_names: set):
+                                   strict_cfg_headers: bool, configured_header_names: set,
+                                   *, read_timeout: Optional[float] = None):
         """Streamable HTTP context manager: mcp >= 1.24.0 gets a caller-owned httpx client; on the
         deprecated API (mcp < 1.24.0) the SDK owns the client."""
         if not _core._MCP_NEW_HTTP:
@@ -590,12 +611,14 @@ class MCPServerTransportMixin:
         # Explicit AsyncClient matching the SDK's create_mcp_http_client defaults; MUST come from the
         # SDK's httpx (httpx2 on mcp >= 2.0) since the SDK sends its own Requests through it.
         httpx = _core.sdk_httpx()
+        effective_read = _resolve_http_read_timeout(getattr(self, "_config", None)) if read_timeout is None else read_timeout
         _build_client = _make_redirect_header_stripper(
             httpx, httpx.URL(url), strict=strict_cfg_headers, configured_header_names=configured_header_names)
         # verify/cert live on the inner transport: a custom transport= makes client-level TLS kwargs
         # inert — and suppresses httpx's own proxy auto-detection, hence the explicit mounts=.
         inner_transport = httpx.AsyncHTTPTransport(verify=ssl_verify, **_present(cert=client_cert))
-        client_kwargs: dict = {"follow_redirects": True, "timeout": httpx.Timeout(float(connect_timeout), read=300.0),
+        client_kwargs: dict = {"follow_redirects": True,
+                               "timeout": httpx.Timeout(float(connect_timeout), read=effective_read),
                                **({"headers": headers} if headers else {}),
                                "event_hooks": {"response": [_make_http_rejection_recorder(self._http_rejection)]},
                                "transport": _make_mcp_body_cap_transport(httpx, inner_transport),
@@ -630,10 +653,12 @@ class MCPServerTransportMixin:
         return (self._auth_type != "oauth" and self._sends_header_credentials
                 and self._http_rejection.get("status") in (401, 403))
 
-    async def _serve_sse(self, common: tuple, connect_timeout: float, handshake_before):
+    async def _serve_sse(self, common: tuple, connect_timeout: float, handshake_before,
+                         *, read_timeout: Optional[float] = None):
         """Serve over SSE; a 401/403 to the configured header credentials parks like Streamable HTTP's."""
         try:
-            return await self._serve_transport(self._sse_transport(*common), "SSE", connect_timeout)
+            return await self._serve_transport(
+                self._sse_transport(*common, read_timeout=read_timeout), "SSE", connect_timeout)
         except Exception as exc:
             rejected = self._credentials_rejection(handshake_before)
             if rejected is not None:
@@ -660,22 +685,22 @@ class MCPServerTransportMixin:
         url, headers = inputs
         logger.debug("MCP server '%s': connecting to %s", self.name, url)
         self._http_rejection = {}  # last 4xx/5xx the owned client saw this attempt (recorder hook)
-        # Seed MCP-Protocol-Version (user override wins) from the HANDSHAKE version, not the latest: a
-        # 2026-07-28 header routes the handshake-era ``initialize()`` onto the envelope ladder, which rejects it.
-        if not any(key.lower() == "mcp-protocol-version" for key in headers):
+        mode = str(config.get("protocol", "auto")).lower().strip()
+        if mode in ("legacy", "handshake") and not any(key.lower() == "mcp-protocol-version" for key in headers):
             headers["mcp-protocol-version"] = _core.LATEST_HANDSHAKE_VERSION
         connect_timeout = config.get("connect_timeout", _core._DEFAULT_CONNECT_TIMEOUT)
+        read_timeout = _resolve_http_read_timeout(config)
         common = (url, headers, connect_timeout, config.get("ssl_verify", True), _resolve_client_cert(self.name, config),
                   self._build_oauth_auth(url, config), bool(config.get("strict_redirect_headers")))
         handshake_before = self.initialize_result
         if config.get("transport") == "sse":
-            return await self._serve_sse(common, float(connect_timeout), handshake_before)
+            return await self._serve_sse(common, float(connect_timeout), handshake_before, read_timeout=read_timeout)
         if self._sse_fallback:
             # A prior connect already proved this server SSE-only: skip the doomed Streamable
             # HTTP attempt on reconnects instead of flapping into the retry budget.
             logger.info("MCP server '%s': using latched SSE fallback transport", self.name)
-            return await self._serve_sse(common, float(connect_timeout), handshake_before)
-        transport = self._streamable_http_transport(*common, configured_header_names)
+            return await self._serve_sse(common, float(connect_timeout), handshake_before, read_timeout=read_timeout)
+        transport = self._streamable_http_transport(*common, configured_header_names, read_timeout=read_timeout)
         label = "HTTP" if _core._MCP_NEW_HTTP else "legacy HTTP"
         try:
             return await self._serve_transport(transport, label, float(connect_timeout))
@@ -707,7 +732,8 @@ class MCPServerTransportMixin:
                 self.name, http_detail)
             try:
                 self._sse_fallback = True
-                return await self._serve_transport(self._sse_transport(*common), "SSE", float(connect_timeout))
+                return await self._serve_transport(
+                    self._sse_transport(*common, read_timeout=read_timeout), "SSE", float(connect_timeout))
             except Exception as sse_exc:
                 if self._ever_connected:  # SSE session was live and dropped: transient, keep the latch
                     raise
@@ -764,7 +790,179 @@ class MCPServerTransportMixin:
         if not owned and not self._ready.is_set():
             return
         self._registered_tool_names = _registration._register_server_tools(self.name, self, self._config)
-        with _core._lock:  # a retained initial-failure server that just published tools has recovered
+        with _core._lock:
             for key in owned:
                 if _core._servers.get(key) is self:
                     _core._server_connect_errors.pop(key, None)
+
+
+_OSV_TIMEOUT = 10
+_OSV_CACHE_MAX_ENTRIES = 256
+_osv_cache: dict = {}
+_osv_cache_lock = threading.Lock()
+_osv_disk_cache_loaded = False
+_OSV_DISK_CACHE_VERSION = 1
+_ECOSYSTEM_BY_COMMAND = {
+    "npx": "npm",
+    "npx.cmd": "npm",
+    "uvx": "PyPI",
+    "uvx.cmd": "PyPI",
+    "uvx.exe": "PyPI",
+    "pipx": "PyPI",
+    "pipx.exe": "PyPI",
+}
+
+
+def _osv_disk_cache_path() -> Optional[Path]:
+    try:
+        cache_dir = get_hermes_home() / "cache"
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        return cache_dir / "osv_check.json"
+    except OSError:
+        return None
+
+
+def _osv_load_disk_cache() -> None:
+    global _osv_disk_cache_loaded
+    if _osv_disk_cache_loaded:
+        return
+    path = _osv_disk_cache_path()
+    if path is None:
+        _osv_disk_cache_loaded = True
+        return
+    try:
+        with open(path, "r", encoding="utf-8-sig") as f:
+            data = json.load(f)
+    except FileNotFoundError:
+        data = None
+    except OSError:
+        return
+    except ValueError:
+        data = None
+    _osv_disk_cache_loaded = True
+    if not isinstance(data, dict) or data.get("version") != _OSV_DISK_CACHE_VERSION:
+        return
+    now = time.time()
+    for key_str, entry in data.get("entries", {}).items():
+        if not isinstance(entry, dict):
+            continue
+        expiry, result = entry.get("expiry"), entry.get("result")
+        if expiry is None or expiry <= now:
+            continue
+        parts = key_str.split("|", 2)
+        if len(parts) == 3:
+            key = (parts[0], parts[1], parts[2] or None)
+            _osv_cache.setdefault(key, (expiry, result))
+
+
+def _osv_save_disk_cache() -> None:
+    path = _osv_disk_cache_path()
+    if path is None:
+        return
+    entries = {
+        "|".join(str(k) if k is not None else "" for k in key): {"expiry": expiry, "result": result}
+        for key, (expiry, result) in _osv_cache.items()
+    }
+    try:
+        atomic_write_text(path, json.dumps({"version": _OSV_DISK_CACHE_VERSION, "entries": entries}))
+    except OSError as exc:
+        logger.debug("Failed to save OSV disk cache to %s: %s", path, exc)
+
+
+def _infer_ecosystem(command: str) -> Optional[str]:
+    return _ECOSYSTEM_BY_COMMAND.get(re.split(r"[\\/]", command)[-1].lower())
+
+
+def _parse_npm_package(token: str) -> tuple[Optional[str], Optional[str]]:
+    if token.startswith("@"):
+        match = re.match(r"^(@[^/]+/[^@]+)(?:@(.+))?$", token)
+        return (match.group(1), match.group(2)) if match else (token, None)
+    if "@" in token:
+        name, version = token.rsplit("@", 1)
+        return name, version if version != "latest" else None
+    return token, None
+
+
+def _parse_pypi_package(token: str) -> tuple[Optional[str], Optional[str]]:
+    match = re.match(r"^([a-zA-Z0-9._-]+)(?:\[[^\]]*\])?(?:==(.+))?$", token)
+    return (match.group(1), match.group(2)) if match else (token, None)
+
+
+_PACKAGE_PARSERS = {"npm": _parse_npm_package, "PyPI": _parse_pypi_package}
+
+
+def _parse_package_from_args(args: list, ecosystem: str) -> tuple[Optional[str], Optional[str]]:
+    package_token, take_next = None, False
+    for arg in args or ():
+        if not isinstance(arg, str):
+            continue
+        if take_next:
+            package_token = arg
+            break
+        if arg in ("--package", "-p"):
+            take_next = True
+            continue
+        if arg.startswith("--package="):
+            package_token = arg[len("--package="):]
+            break
+        if not arg.startswith("-"):
+            package_token = arg
+            break
+    if not package_token:
+        return None, None
+    parser = _PACKAGE_PARSERS.get(ecosystem)
+    return parser(package_token) if parser else (package_token, None)
+
+
+def _query_osv(package: str, ecosystem: str, version: Optional[str] = None) -> list:
+    endpoint = os.getenv("OSV_ENDPOINT", "https://api.osv.dev/v1/query")
+    payload: dict[str, Any] = {"package": {"name": package, "ecosystem": ecosystem}}
+    if version:
+        payload["version"] = version
+    req = urllib.request.Request(
+        endpoint,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={"Content-Type": "application/json", "User-Agent": "hermes-agent-osv-check/1.0"},
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=_OSV_TIMEOUT) as resp:
+        result = json.loads(resp.read())
+    return [v for v in result.get("vulns", []) if v.get("id", "").startswith("MAL-")]
+
+
+def check_package_for_malware(command: str, args: list) -> Optional[str]:
+    ecosystem = _infer_ecosystem(command)
+    if not ecosystem:
+        return None
+    package, version = _parse_package_from_args(args, ecosystem)
+    if not package:
+        return None
+    cache_key = (ecosystem, package, version)
+    with _osv_cache_lock:
+        _osv_load_disk_cache()
+        entry = _osv_cache.get(cache_key)
+        if entry is not None and time.time() < entry[0]:
+            return entry[1]
+        _osv_cache.pop(cache_key, None)
+    try:
+        malware = _query_osv(package, ecosystem, version)
+    except Exception:
+        logger.debug("OSV check failed for %s/%s (allowing)", ecosystem, package, exc_info=True)
+        return None
+    result = None
+    if malware:
+        ids = ", ".join(m["id"] for m in malware[:3])
+        summaries = "; ".join(m.get("summary", m["id"])[:100] for m in malware[:3])
+        result = f"BLOCKED: Package '{package}' ({ecosystem}) has known malware advisories: {ids}. Details: {summaries}"
+    ttl_s = float(os.getenv("OSV_CHECK_CACHE_TTL", "3600"))
+    with _osv_cache_lock:
+        _osv_load_disk_cache()
+        if len(_osv_cache) >= _OSV_CACHE_MAX_ENTRIES:
+            now = time.time()
+            for k in [k for k, (exp, _) in _osv_cache.items() if exp <= now]:
+                del _osv_cache[k]
+            if len(_osv_cache) >= _OSV_CACHE_MAX_ENTRIES:
+                _osv_cache.clear()
+        _osv_cache[cache_key] = (time.time() + ttl_s, result)
+        _osv_save_disk_cache()
+    return result

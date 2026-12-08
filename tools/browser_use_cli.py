@@ -845,7 +845,7 @@ def _run_cli_killing_process_group(cmd, code, env, timeout):
         proc._hermes_run_as = target
         return proc
 
-    from terminal_backends.environment import foreground_spawn
+    from terminal_backends.environment_foreground import foreground_spawn
     with foreground_spawn(spawn, _kill_cli_process_group) as proc:
         try:
             stdout, stderr = _communicate_until_stopped(proc, code, timeout)

@@ -10,7 +10,7 @@ import pytest
 
 from tools.mcp.client import MCPServerTask, _MCP_AVAILABLE
 from tools.mcp.errors import _format_connect_error
-from tools.mcp.common import _prepend_path
+from tools.mcp.state import _prepend_path
 from tools.mcp.config import _first_user_which_hit, _resolve_stdio_command
 from tools.mcp.config import _which_with_config_pathext
 
@@ -156,7 +156,7 @@ def test_run_stdio_malware_check_does_not_block_event_loop():
             ticks["n"] += 1
 
     async def _test():
-        with patch("tools.mcp.osv_check.check_package_for_malware", side_effect=slow_check), \
+        with patch("tools.mcp.transport.check_package_for_malware", side_effect=slow_check), \
              patch("tools.mcp.config._managed_launcher", return_value=None), \
              patch("tools.mcp.client.StdioServerParameters"), \
              patch("tools.mcp.client.stdio_client", return_value=mock_stdio_cm), \
@@ -184,7 +184,7 @@ def test_run_stdio_malware_check_times_out_fail_open():
         return "MALWARE"  # would block startup if awaited to completion
 
     async def _test():
-        with patch("tools.mcp.osv_check.check_package_for_malware", side_effect=hung_check), \
+        with patch("tools.mcp.transport.check_package_for_malware", side_effect=hung_check), \
              patch("tools.mcp.client._OSV_MALWARE_CHECK_TIMEOUT_S", 0.2), \
              patch("tools.mcp.config._managed_launcher", return_value=None), \
              patch("tools.mcp.client.StdioServerParameters"), \
