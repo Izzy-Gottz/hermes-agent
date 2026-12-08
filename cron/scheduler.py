@@ -358,7 +358,7 @@ def _repeat_alert_withheld(incident: dict) -> bool:
 
 
 def _upsert_incident_for_failure(
-    job: dict, error: str, *, output_file: Optional[Any] = None
+    job: dict, error: str, *, output_file: Optional[Any] = None, failure_type: Optional[str] = None
 ) -> tuple[bool, Optional[str]]:
     """Record a durable failure incident (grouped by job + error signature). Returns
     ``(withheld, incident_id)``; withheld=True when the signature's incident is already ``closed``
@@ -369,7 +369,8 @@ def _upsert_incident_for_failure(
         from cron.incidents import get_incident, upsert_incident
 
         incident_id, _is_new = upsert_incident(
-            job["id"], str(error or ""), job_name=job.get("name"), output_file=output_file)
+            job["id"], str(error or ""), job_name=job.get("name"),
+            output_file=output_file, failure_type=failure_type)
         incident = get_incident(incident_id)
         state = incident.get("state") if incident else None
         withheld = state == "closed" or (state == "alerted" and _repeat_alert_withheld(incident))
@@ -2989,9 +2990,9 @@ def _compose_run_delivery(
     itself said it could not do the job (``[BLOCKED] …``) — its words are delivered as they are,
     every run, never summarized."""
     err = str(error) if error else ""
-    # Failed jobs always deliver, except blocked-config runs, which alert exactly ONCE.
-    blocked_config_silent = BLOCKED_CONFIG_SILENT_MARKER in err
-    blocked_config = blocked_config_silent or BLOCKED_CONFIG_MARKER in err
+    runtime_error = "" if agent_declared else err  # An agent may quote a previous preflight error.
+    blocked_config_silent = BLOCKED_CONFIG_SILENT_MARKER in runtime_error
+    blocked_config = blocked_config_silent or BLOCKED_CONFIG_MARKER in runtime_error
     incident_acked = False
     failure_incident_id = None
     if blocked_config and not success:
@@ -3007,9 +3008,8 @@ def _compose_run_delivery(
     else:
         # Record the job+error signature once; withhold the per-run ping while the operator
         # already acked it (closed) or was already told (alerted, inside the reminder cooldown).
-        # Best-effort: a ledger failure never breaks delivery.
         incident_acked, failure_incident_id = _upsert_incident_for_failure(
-            job, error or "", output_file=output_file
+            job, error or "", output_file=output_file, failure_type="agent" if agent_declared else None
         )
         if incident_acked:
             deliver_content = ""
@@ -3191,10 +3191,7 @@ def _save_compose_deliver(
 
     if not d.should_deliver:
         return
-    d.unresolved_origin = (
-        _normalize_deliver_value(_delivery_lane_value(job, for_failure=not d.success)) == "origin"
-        and not _resolve_delivery_targets(job, for_failure=not d.success, skipped=(skipped := [])) and not skipped
-    )
+    d.unresolved_origin = _origin_unresolved(job, for_failure=not d.success)
     execution_id = job.get('execution_id')
     if execution_id and not job.get('no_agent'):
         from cron.delivery_queue import enqueue
@@ -3259,11 +3256,7 @@ def _deliver_crash_failure(
     except Exception as delivery_exc:
         delivery_error = str(delivery_exc)
         logger.error("Delivery failed for job %s: %s", job["id"], delivery_exc)
-    unresolved_origin = bool(
-        not delivery_error
-        and normalized_deliver == "origin"
-        and not _resolve_delivery_targets(job, for_failure=True, skipped=(skipped := [])) and not skipped
-    )
+    unresolved_origin = not delivery_error and _origin_unresolved(job, for_failure=True)
     delivery_outcome = _classify_delivery_outcome(
         delivery_error=delivery_error, should_deliver=True, unresolved_origin=unresolved_origin,
         normalized_deliver=normalized_deliver, incident_acked=False, success=False,
@@ -4475,8 +4468,8 @@ from cron.scheduler_tick import tick  # noqa: E402
 # ``_sched``). Only names this module itself calls; everything else lives in the split module.
 # ---------------------------------------------------------------------------
 from cron.scheduler_delivery import (
-    _deliver_result, _delivery_lane_value, _normalize_deliver_value, _resolve_delivery_target,
-    _resolve_delivery_targets,
+    _deliver_result, _delivery_lane_value, _normalize_deliver_value, _origin_unresolved,
+    _resolve_delivery_target, _resolve_delivery_targets,
     # Re-exported: Moe's moe-screen plugin (followups.py, adapter.py) imports the
     # home-chat lookup from here, and its tests monkeypatch it here. Upstream
     # moved the bodies to scheduler_delivery in 0.21; the names stay reachable.
