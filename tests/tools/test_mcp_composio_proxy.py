@@ -20,7 +20,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from tools.mcp import client as mcp_tool
+from tests.tools import _mcp_legacy as mcp_tool
 from tools.mcp import handlers as mcp_tool_handlers
 from tools import mcp_composio_proxy as proxy
 from tools import deferral as tool_search
@@ -112,7 +112,7 @@ def _run(coro_or_factory, timeout=30):
 
 def _call(server, tool_name, args, name="composio"):
     with patch.dict(mcp_tool._servers, {name: server}), \
-         patch("tools.mcp_tool_loop._run_on_mcp_loop", side_effect=_run), \
+         patch("tools.mcp.runtime._run_on_mcp_loop", side_effect=_run), \
          patch.dict(mcp_tool._server_error_counts, {}, clear=True):
         return mcp_tool_handlers._make_tool_handler(name, tool_name, 30.0)(args)
 
@@ -137,7 +137,7 @@ class TestDiscovery:
     def test_reads_are_labelled_reads_and_everything_else_is_not(self):
         """A preloaded tool carried Composio's readOnlyHint; Moe's send gate
         reads it. Without it every Gmail read would ask as if it could send."""
-        from tools.mcp_tool_registration import _annotation_read_only_hint
+        from tools.mcp.handlers import _annotation_read_only_hint
         s = _augment(_server())
         by = {t.name: t for t in s._tools}
         assert _annotation_read_only_hint(by["GMAIL_FETCH_EMAILS"]) is True
@@ -330,7 +330,7 @@ def _composio_session(server):
 def _registered_with_default_trust(monkeypatch):
     """Registration records a server's trust (``full`` when config sets none); these fakes skip
     registration, and a call with no record is now gated as untrusted."""
-    from tools.mcp.scope import _server_key
+    from tools.mcp.models import _server_key
     for name in ("composio", "other", "c", "stdio"):
         monkeypatch.setitem(mcp_tool._server_trust_levels, _server_key(name), mcp_tool._TRUST_FULL)
 
@@ -486,7 +486,7 @@ class TestPinnedWhenConnected:
         listed = [SimpleNamespace(name=n) for n in META]
         tools = proxy.proxied_tools(listed, LIVE_SCHEMAS, ["GMAIL_SEND_EMAIL", "GMAIL_FETCH_EMAILS"],
                                     (), accounts)
-        from tools.mcp_tool_registration import _tool_marks_always_load
+        from tools.mcp.handlers import _tool_marks_always_load
         return {t.name: _tool_marks_always_load(t) for t in tools}
 
     def test_a_connected_service_is_pinned(self):

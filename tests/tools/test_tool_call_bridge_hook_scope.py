@@ -122,7 +122,7 @@ def test_unwrapped_tool_runs_its_own_request_and_execution_middleware(monkeypatc
 def test_the_real_tool_is_judged_exactly_once_and_before_it_runs(via, skip, monkeypatch, deferred_tool):
     """(fork) Memoe's confirmation hook asks a person: twice is a second dialog, never is an unasked send.
     A direct call whose caller already fired the hook (the agent loop) must not fire it again."""
-    import model_tools
+    from tools import calls as model_tools
     from hermes_cli.plugins import get_plugin_manager
 
     judged = []
@@ -145,7 +145,7 @@ def test_each_real_caller_judges_the_real_tool_exactly_once(caller, via, monkeyp
     """(fork) The same rule through the code that calls tools, not only the function they share."""
     from types import SimpleNamespace
 
-    import model_tools
+    from tools import calls as model_tools
     from hermes_cli.plugins import get_plugin_manager
 
     judged = []

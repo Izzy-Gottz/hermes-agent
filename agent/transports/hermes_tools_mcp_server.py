@@ -254,7 +254,7 @@ def discover_external_mcp_servers() -> list[str]:
     being served.
     """
     try:
-        from tools.mcp.discovery import discover_mcp_tools
+        from tools.mcp.manager import discover_mcp_tools
     except Exception:
         logger.debug("MCP client support unavailable — no external servers", exc_info=True)
         return []
@@ -718,7 +718,7 @@ def _build_server(profile: Optional[str] = None) -> Any:
                     # at claude_code.silence_timeout. Cheap insurance: one
                     # AF_UNIX connect per call, and measured on 2.1.252 the
                     # CLI keeps streaming during a tool call anyway.
-                    from tools.approval_human_wait import bound_tool_use
+                    from approval.human_wait import bound_tool_use
                     with bridge_hold() as hold, bound_tool_use(tool_use_id):
                         if hold.stopped:
                             from tools.context import NOT_STARTED_STOPPED
@@ -819,7 +819,7 @@ def end_commands_with_this_process() -> None:
     def _end(signum, frame):
         signal.signal(signum, signal.SIG_DFL)
         try:
-            from terminal_backends.environment import kill_live_foreground_processes
+            from terminal_backends.environment_foreground import kill_live_foreground_processes
             kill_live_foreground_processes(now=True)
         finally:
             os.kill(os.getpid(), signum)

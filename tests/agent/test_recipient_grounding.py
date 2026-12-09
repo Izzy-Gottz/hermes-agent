@@ -181,8 +181,7 @@ def test_key_prefers_the_session_env_key(home, monkeypatch):
 
 
 def test_handle_function_call_records_the_result_under_the_env_key(home, monkeypatch):
-    import model_tools
-
+    from tools import calls as model_tools
     monkeypatch.setenv(rg.GROUNDING_KEY_ENV, "cc:server")
     monkeypatch.setattr(model_tools, "_execute_tool",
                         lambda *a, **k: '{"matches": ["Ruth Cohen (15550001111)"]}')

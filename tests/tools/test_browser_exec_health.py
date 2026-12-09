@@ -250,7 +250,7 @@ class TestExecEnv:
 
     def test_browser_exec_prepends_the_patch_and_sets_the_env(self, tmp_path, monkeypatch):
         import tools.browser_use_cli as bu_cli
-        from tools import browser_session, browser_supervisor
+        from browser import session as browser_session, supervisor as browser_supervisor
         monkeypatch.setattr(bu_cli, "_real_profile_consented", lambda: False)
         monkeypatch.setattr(browser_session, "get_session_info",
                             lambda key: {"cdp_url": "ws://127.0.0.1:47000/x", "features": {"local": True}})
@@ -291,7 +291,7 @@ class TestDialogs:
 
     def test_attach_passes_the_exec_policy_and_corrects_a_running_supervisor(self, monkeypatch):
         import tools.browser_use_cli as bu_cli
-        from tools import browser_supervisor, browser_session_cdp
+        from browser import session_cdp as browser_session_cdp, supervisor as browser_supervisor
         running = self._supervisor("must_respond")
         seen = {}
 

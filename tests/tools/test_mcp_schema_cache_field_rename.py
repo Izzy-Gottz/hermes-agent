@@ -25,8 +25,8 @@ import json
 
 import pytest
 
-from tools.mcp import client as mcp_tool
-from tools import mcp_tool_registration  # registration moved here in the Sep 2026 upstream split
+from tests.tools import _mcp_legacy as mcp_tool
+from tools.mcp import handlers as mcp_tool_registration  # registration moved here in the Sep 2026 upstream split
 
 mcp_types = pytest.importorskip("mcp.types")
 
@@ -61,7 +61,7 @@ def test_mcp_field_reads_it_across_the_rename():
 
 def test_the_written_cache_entry_keeps_the_parameters(monkeypatch, tmp_path):
     """End to end: what actually lands on disk for a real SDK tool."""
-    from tools import mcp_schema_cache as msc
+    from tools.mcp import schema as msc
 
     monkeypatch.setattr(msc, "_cache_path", lambda: tmp_path / "cache.json")
 

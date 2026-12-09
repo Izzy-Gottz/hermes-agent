@@ -87,8 +87,7 @@ def test_toolset_membership_memo_does_not_serve_another_profile(monkeypatch):
     ambiently, so with the generation unchanged profile A's tool names were
     served straight to profile B.
     """
-    import toolsets
-
+    from tools import toolsets
     def _probe_handler(args):
         return "ok"
 

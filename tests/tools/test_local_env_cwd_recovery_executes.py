@@ -83,7 +83,7 @@ def test_terminal_tool_recovers_a_dead_session_cwd_with_a_model_notice(tmp_path,
 
 def test_neither_folder_notice_hides_the_other(monkeypatch):
     """(fork) The once-per-start-folder note and the per-command one share the key ``cwd_fallback``."""
-    from tools import terminal_tool_config as cfg
+    from terminal_backends import config as cfg
     from tools.terminal_tool_result import _cwd_fallback_note, _cwd_notes
 
     moved = {"requested": "/gone/sub", "used": "/gone"}

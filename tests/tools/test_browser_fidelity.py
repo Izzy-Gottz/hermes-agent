@@ -550,7 +550,7 @@ class TestDrivenBrowserLaunch:
         mine = SimpleNamespace(pid=1, _hermes_home=rp._home(), _hermes_port=41000, poll=lambda: None)
         theirs = SimpleNamespace(pid=2, _hermes_home="another-home", _hermes_port=42000, poll=lambda: None)
         monkeypatch.setattr(rp, "_real_profile_chrome_procs", [mine, theirs])
-        monkeypatch.setattr("tools.browser_lightpanda._terminate", lambda proc, what="": None)
+        monkeypatch.setattr("browser.lightpanda._terminate", lambda proc, what="": None)
         with patch.object(fid, "stop_keeper") as stop:
             rp._terminate_real_profile_chrome()
         stop.assert_called_once_with(41000)

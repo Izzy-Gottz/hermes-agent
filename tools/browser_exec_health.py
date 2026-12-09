@@ -365,7 +365,7 @@ def exec_dialog_policy(policy: str) -> str:
     """The supervisor policy for a browser_exec browser. ``must_respond`` holds the page's JS thread
     until ``browser_dialog`` answers; when the model has no such tool that is a 300 s freeze nobody
     can end, so the dialog is dismissed at once and reported in the result instead."""
-    from tools.browser_supervisor_dialogs import DIALOG_POLICY_AUTO_DISMISS, DIALOG_POLICY_MUST_RESPOND
+    from browser.supervisor_dialogs import DIALOG_POLICY_AUTO_DISMISS, DIALOG_POLICY_MUST_RESPOND
     if policy == DIALOG_POLICY_MUST_RESPOND and not _dialog_tool_available():
         return DIALOG_POLICY_AUTO_DISMISS
     return policy

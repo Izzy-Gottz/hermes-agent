@@ -13,8 +13,8 @@ from unittest.mock import MagicMock
 import pytest
 
 from tools import tool_pins
-from tools.mcp.client import MCPServerTask
-from tools.mcp_tool_registration import (
+from tools.mcp.connection import MCPServerTask
+from tools.mcp.handlers import (
     _cached_tools, _deregister_mcp_tool_all_scopes, _register_from_cache_sync, _register_server_tools)
 from tools.deferral import (
     BRIDGE_TOOL_NAMES, ToolSearchConfig, assemble_tool_defs, is_deferrable_tool_name, resolve_underlying_call)
@@ -137,7 +137,7 @@ def test_bridge_and_list_agree_a_pinned_tool_is_direct(server_factory):
 
 def test_schema_cache_round_trip_keeps_the_mark():
     [stand_in] = _cached_tools([{"name": "X", "inputSchema": {}, "_meta": {tool_pins.ALWAYS_LOAD_META_KEY: True}}])
-    from tools.mcp_tool_registration import _tool_marks_always_load
+    from tools.mcp.handlers import _tool_marks_always_load
     assert _tool_marks_always_load(stand_in)
     [plain] = _cached_tools([{"name": "Y", "inputSchema": {}}])
     assert not _tool_marks_always_load(plain)
@@ -151,8 +151,8 @@ def test_lazy_cache_start_honours_the_config_list():
         pinned = set(registered) & tool_pins.pinned()
         assert [n for n in pinned] == [_by_suffix(registered, "GMAIL_FETCH_EMAILS")]
     finally:
-        from tools.mcp.common import _core
-        from tools.mcp.scope import _server_key
+        from tests.tools import _mcp_legacy as _core
+        from tools.mcp.models import _server_key
         for n in registered:
             _deregister_mcp_tool_all_scopes("pinprobe_lazy", n)
         key = _server_key("pinprobe_lazy")

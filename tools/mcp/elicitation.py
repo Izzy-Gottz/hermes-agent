@@ -16,13 +16,14 @@ from contextvars import Context
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
-from typing import Any, Callable, Iterator, Optional
+from typing import Any, Callable, Generator, Optional, TypeVar
+
+_T = TypeVar("_T")
 
 from tools.clarify_tool import MAX_CHOICES, MAX_QUESTIONS
 from tools.mcp.schema import _normalize_mcp_input_schema, strip_schema_annotations
-from tools.mcp.state import (
+from tools.mcp.models import (
     _MISSING,
-    _core,
     _exc_str,
     _safe_numeric,
     _sanitize_error,
@@ -48,7 +49,7 @@ _UNSUBMITTED = {"cancelled": "cancel", "timed_out": "cancel", "undelivered": "de
 
 
 @contextlib.contextmanager
-def bound_form_asker(callback: Optional[FormAsker]) -> Iterator[None]:
+def bound_form_asker(callback: Optional[FormAsker]) -> Generator[None, None, None]:
     token = _asker.set(callback)
     try:
         yield
@@ -406,7 +407,7 @@ def _convert_sampling_message(msg) -> list[dict]:
     tool_uses = [b for b in others if hasattr(b, "name") and hasattr(b, "input")]
     content_blocks = [b for b in others if not (hasattr(b, "name") and hasattr(b, "input"))]
     role = strip_unicode_tags(str(msg.role))
-    out = [
+    out: list[dict[str, Any]] = [
         {"role": "tool", "tool_call_id": strip_unicode_tags(str(_tool_use_id(tr))), "content": _tool_result_text(tr)}
         for tr in tool_results
     ]
@@ -474,9 +475,10 @@ class SamplingHandler:
 
     @staticmethod
     def _error(message: str, code: int = -1):
-        if not _core._MCP_SAMPLING_TYPES:
+        from tools.mcp import connection as _conn  # health: allow PLC0415 -- avoid connection<->elicitation cycle
+        if not _conn._MCP_SAMPLING_TYPES:
             raise Exception(message)
-        return _core.ErrorData(code=code, message=message)
+        return _conn.ErrorData(code=code, message=message)
 
     def _fail(self, message: str):
         self.metrics["errors"] += 1
@@ -493,6 +495,7 @@ class SamplingHandler:
         )
 
     def _build_tool_use_result(self, choice, response):
+        from tools.mcp import connection as _conn  # health: allow PLC0415 -- avoid connection<->elicitation cycle
         self.metrics["tool_use_count"] += 1
         self._tool_loop_count += 1
         if self.max_tool_rounds == 0 or self._tool_loop_count > self.max_tool_rounds:
@@ -503,7 +506,7 @@ class SamplingHandler:
                 else f"Tool loop limit exceeded for server '{self.server_name}' (max {self.max_tool_rounds} rounds)"
             )
         content_blocks = [
-            _core.ToolUseContent(
+            _conn.ToolUseContent(
                 type="tool_use",
                 id=tc.id,
                 name=tc.function.name,
@@ -512,25 +515,27 @@ class SamplingHandler:
             for tc in choice.message.tool_calls
         ]
         self._log_response(response, ", tool_calls=%d", len(content_blocks))
-        return _core.CreateMessageResultWithTools(
+        return _conn.CreateMessageResultWithTools(
             role="assistant", content=content_blocks, model=response.model, stopReason="toolUse"
         )
 
     def _build_text_result(self, choice, response):
+        from tools.mcp import connection as _conn  # health: allow PLC0415 -- avoid connection<->elicitation cycle
         self._tool_loop_count = 0
         self._log_response(response)
-        return _core.CreateMessageResult(
+        return _conn.CreateMessageResult(
             role="assistant",
             model=response.model,
-            content=_core.TextContent(type="text", text=_sanitize_error(choice.message.content or "")),
+            content=_conn.TextContent(type="text", text=_sanitize_error(choice.message.content or "")),
             stopReason=self._STOP_REASON_MAP.get(choice.finish_reason, "endTurn"),
         )
 
     def session_kwargs(self) -> dict:
+        from tools.mcp import connection as _conn  # health: allow PLC0415 -- avoid connection<->elicitation cycle
         caps = (
-            _core.SamplingCapability(tools=_core.SamplingToolsCapability())
+            _conn.SamplingCapability(tools=_conn.SamplingToolsCapability())
             if self.expose_client_tools
-            else _core.SamplingCapability()
+            else _conn.SamplingCapability()
         )
         return {"sampling_callback": self, "sampling_capabilities": caps}
 
@@ -604,9 +609,10 @@ class SamplingHandler:
             return self._fail(f"Sampling LLM call timed out after {self.timeout}s for server '{self.server_name}'")
         except Exception as exc:
             return self._fail(f"Sampling LLM call failed: {_sanitize_error(_exc_str(exc))}")
-        if not getattr(response, "choices", None):
+        choices = getattr(response, "choices", None)
+        if not choices:
             return self._fail(f"LLM returned empty response (no choices) for server '{self.server_name}'")
-        choice = response.choices[0]
+        choice = choices[0]
         self.metrics["requests"] += 1
         total_tokens = getattr(getattr(response, "usage", None), "total_tokens", 0)
         self.metrics["tokens_used"] += total_tokens if isinstance(total_tokens, int) else 0
@@ -679,13 +685,14 @@ class ElicitationHandler:
         return {"elicitation_callback": self}
 
     def _result(self, action: str, metric: str, content: Optional[dict] = None):
+        from tools.mcp import connection as _conn  # health: allow PLC0415 -- avoid connection<->elicitation cycle
         self.metrics[metric] += 1
-        return _core.ElicitResult(action=action, **({"content": content or {}} if action == "accept" else {}))
+        return _conn.ElicitResult(action=action, **({"content": content or {}} if action == "accept" else {}))
 
-    def _on_turn_thread(self, fn: Callable[[], object]) -> Callable[[], object]:
+    def _on_turn_thread(self, fn: Callable[[], _T]) -> Callable[[], _T]:
         captured, installs = self._call_context(), self._call_callbacks() or ()
 
-        def _invoke():
+        def _invoke() -> _T:
             for setter, cb in installs:
                 setter(cb)
             try:
@@ -696,7 +703,7 @@ class ElicitationHandler:
 
         return _invoke
 
-    def _ask(self, message: str, schema: dict, ended: Callable[[], bool] = lambda: False):
+    def _ask(self, message: str, schema: dict, ended: Callable[[], bool] = lambda: False) -> FormOutcome:
         from approval import context as _ctx
         from approval.prompt import request_elicitation_consent
 

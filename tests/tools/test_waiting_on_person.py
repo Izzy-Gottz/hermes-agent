@@ -22,7 +22,7 @@ from agent.transports.hermes_tool_bridge import (
     ToolBridge,
     call_bridged_tool,
 )
-from tools import approval_human_wait as hw
+from approval import human_wait as hw
 
 
 # --------------------------------------------------------------------------- outside the MCP server
@@ -336,7 +336,7 @@ def test_the_mcp_server_hands_the_clis_tool_use_id_to_the_tool(monkeypatch):
     """Through the real SDK: a tools/call carrying _meta["claudecode/toolUseId"] reaches the handler
     with CURRENT_TOOL_USE_ID set, and the context parameter is not in the tool's schema."""
     from agent.transports import hermes_tools_mcp_server as m
-    import model_tools
+    from tools import schemas as model_tools
     from mcp.client.client import Client
 
     monkeypatch.setattr(m, "discover_external_mcp_servers", lambda: [])

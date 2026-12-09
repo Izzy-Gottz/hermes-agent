@@ -105,7 +105,7 @@ _LIMITED = {"completed": False, "failed": True, "error": "limit", "failure_reaso
 
 
 def _shutdown(child):
-    from tools.delegate_tool_resumable import note_gateway_shutdown
+    from agent.subagents.resumable import note_gateway_shutdown
     note_gateway_shutdown()
 
 
@@ -113,7 +113,7 @@ def _shutdown(child):
     (None, None), (_LIMITED, None), (None, _shutdown)], ids=["interrupted", "provider-limit", "gateway-shutdown"])
 def test_a_stopped_job_never_restarts_by_itself_and_continues_when_asked(ending, before):
     from agent.subagents.spawn import delegate_task
-    from tools.delegate_tool_auto_resume import tick
+    from agent.subagents.auto_resume import tick
 
     _enable(worktree_isolation=False)
     model, parent, dispatched = _WorksUntilStopped(ending, before), _parent(), []
@@ -125,7 +125,7 @@ def test_a_stopped_job_never_restarts_by_itself_and_continues_when_asked(ending,
         evt = _completion(out["delegation_id"])  # never silent, never "waiting to resume"
         assert "auto_resume" not in json.dumps(evt["results"])
         wait_until(lambda: _db_rows(parent)[sid][0] != "running", what="the run record to close")
-        with patch("tools.delegate_tool_auto_resume._due", return_value=True):  # as after a restart
+        with patch("agent.subagents.auto_resume._due", return_value=True):  # as after a restart
             assert tick(_scheduler(parent, dispatched), capacity=3) == [] and dispatched == []
         assert len(model.turns) == 1
 
@@ -140,7 +140,7 @@ def test_a_stopped_job_never_restarts_by_itself_and_continues_when_asked(ending,
 
 def test_the_same_limit_does_resume_when_nobody_stopped_the_job():
     """The control for the case above: the scheduler, the due check and the records really do resume."""
-    from tools.delegate_tool_auto_resume import tick
+    from agent.subagents.auto_resume import tick
     from tests.tools.test_delegate_auto_resume import _settled
 
     _enable(worktree_isolation=False)
@@ -154,7 +154,7 @@ def test_the_same_limit_does_resume_when_nobody_stopped_the_job():
 
 def test_a_crash_after_the_stop_is_not_resumed_at_the_next_start():
     """The opt-out is on disk as soon as the stop was signalled, before the child has answered it."""
-    from tools.delegate_tool_auto_resume import boot_notice
+    from agent.subagents.auto_resume import boot_notice
 
     _enable(worktree_isolation=False)
     release = threading.Event()
@@ -173,7 +173,7 @@ def test_a_crash_after_the_stop_is_not_resumed_at_the_next_start():
 
 
 def test_a_child_that_starts_after_the_stop_opts_out_in_its_first_record():
-    from tools import delegate_tool_resumable as durable
+    from agent.subagents import resumable as durable
 
     _enable(worktree_isolation=False)
     release, real = threading.Event(), durable.record_start
@@ -194,8 +194,8 @@ def test_a_child_that_starts_after_the_stop_opts_out_in_its_first_record():
 
 
 def test_a_stop_after_the_resume_was_promised_takes_the_promise_back():
-    from tools import delegate_tool_resumable as durable
-    from tools.delegate_tool_auto_resume import tick
+    from agent.subagents import resumable as durable
+    from agent.subagents.auto_resume import tick
 
     _enable(worktree_isolation=False)
     real, dispatched = durable.stamp_entry, []

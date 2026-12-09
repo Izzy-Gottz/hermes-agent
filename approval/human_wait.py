@@ -231,7 +231,7 @@ def waiting_on_person(label: str, *, on_turn_gone=None,
     killed with the card still up; without the watch, a card outlived the turn that asked for it.
     """
     try:
-        from tools.environments.base import get_activity_callback
+        from terminal_backends.environment import get_activity_callback
         callback = get_activity_callback()
     except Exception:  # pragma: no cover - minimal tool-only environments
         callback = None

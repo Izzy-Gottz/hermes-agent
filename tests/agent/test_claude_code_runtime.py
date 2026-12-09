@@ -1290,7 +1290,7 @@ def test_the_delegate_heartbeat_sees_a_working_cli_child():
     """The real reader. A child that emits CLI events between ticks is never
     stale; the same child with no events IS — which is what proved this test
     can fail, and what happened on 2026-09-16."""
-    from tools.delegate_tool_child_run import _HEARTBEAT_STALE_CYCLES_IDLE, _Heartbeat
+    from agent.subagents.child_run import _HEARTBEAT_STALE_CYCLES_IDLE, _Heartbeat
 
     touched = []
     parent = SimpleNamespace(_touch_activity=lambda desc, **kw: touched.append(desc))

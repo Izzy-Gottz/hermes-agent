@@ -690,7 +690,7 @@ class TestUnattended:
 
 
 def test_new_tools_are_registered_in_the_browser_toolset():
-    import toolsets
+    from tools import toolsets
     from tools import browser_vault_tool  # noqa: F401
     from tools.registry import registry
 

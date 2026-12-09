@@ -121,7 +121,7 @@ def _cloud_cfg():
 
 
 def _using_lightpanda_engine() -> bool:
-    from tools.browser_lightpanda import using_lightpanda_engine
+    from browser.lightpanda import using_lightpanda_engine
     return using_lightpanda_engine()
 
 
@@ -131,7 +131,7 @@ def _chromium_search_roots() -> List[str]:
 
 
 def _maybe_autoinstall_chromium() -> bool:
-    from tools.browser_launcher import _maybe_autoinstall_chromium as autoinstall
+    from browser.launcher import _maybe_autoinstall_chromium as autoinstall
     return autoinstall()
 
 
@@ -172,7 +172,7 @@ def _terminate_real_profile_chrome() -> None:
     """Terminate the browser processes launched for THIS profile home's real-profile sessions
     (idempotent). They are not the launcher's (``tools.browser_launcher``), so its stop/reap never
     reaches them. Another profile's driven browser in the same process keeps running."""
-    from tools.browser_lightpanda import _terminate
+    from browser.lightpanda import _terminate
     _bt = _origin()
     ports = {getattr(p, "_hermes_port", None) for p in _bt._real_profile_chrome_procs if _ours_here(p)}
     cached = str(_bt._real_profile_cdp_cache.get("cdp") or "")
@@ -191,7 +191,7 @@ def _terminate_real_profile_chrome() -> None:
 
 def terminate_all_real_profile_chrome() -> None:
     """Every profile's driven browser and its keeper (gateway shutdown, atexit; atexit-safe)."""
-    from tools.browser_lightpanda import _terminate
+    from browser.lightpanda import _terminate
     _bt = _origin()
     _fidelity.stop_keepers()
     while _bt._real_profile_chrome_procs:
@@ -201,7 +201,7 @@ def terminate_all_real_profile_chrome() -> None:
 
 def _cdp_http_ready(http_cdp: str) -> bool:
     """True when an ``http://host:port`` CDP discovery root answers."""
-    from tools.browser_lightpanda import _cdp_ready
+    from browser.lightpanda import _cdp_ready
     return _cdp_ready(http_cdp, timeout=1.0)
 
 
@@ -414,7 +414,7 @@ def _stop(proc, what: str) -> None:
     """Terminate one launched browser. Under ``terminal.browser_run_as_user`` ``proc`` is sudo, which
     relays SIGTERM to Chromium but not SIGKILL; the group (sudo's session: Chromium and its children)
     is then killed AS the browser uid, so nothing outlives the stop."""
-    from tools.browser_lightpanda import _terminate
+    from browser.lightpanda import _terminate
     _terminate(proc, what=what)
     target = getattr(proc, "_hermes_run_as", None)
     if target is not None:

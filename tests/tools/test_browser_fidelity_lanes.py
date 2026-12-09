@@ -48,7 +48,7 @@ from unittest.mock import patch
 import pytest
 
 from tools import browser_tool_fidelity as fid
-from tools import browser_launcher as launcher
+from browser import launcher as launcher
 from browser import session as bs
 
 MACBOOK = {"width": 1470.0, "height": 956.0, "scale": 2.0, "top": 33.0, "bottom": 72.0}
@@ -168,7 +168,7 @@ class TestSignedOutSession:
     def _host(self, monkeypatch):
         from types import SimpleNamespace
         from bots.desktop import placement
-        from tools import browser_lightpanda
+        from browser import lightpanda as browser_lightpanda
         self.launches, self.keepers = [], []
         monkeypatch.setattr("bots.desktop.runtime.tool_placement", lambda: placement.GATEWAY)
         monkeypatch.setattr("bots.desktop.runtime.published_env", lambda: {})

@@ -18,7 +18,7 @@ from types import SimpleNamespace
 
 import pytest
 
-import model_tools
+from tools import schemas as model_tools
 from agent import claude_code_runtime as rt
 
 _FAKE = Path(__file__).parent / "transports" / "fake_claude_cli.py"

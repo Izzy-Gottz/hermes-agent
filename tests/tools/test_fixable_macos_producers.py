@@ -397,7 +397,7 @@ class TestTerminal:
 
     def test_cwd_fallback_is_surfaced_once(self, home, darwin, monkeypatch, deny):
         """``os.getcwd()`` in a refused folder raises EPERM; the fallback used to be silent."""
-        from tools import terminal_tool_config as cfg
+        from terminal_backends import config as cfg
         deny("Documents")
         monkeypatch.delenv("TERMINAL_CWD", raising=False)
         monkeypatch.setenv("PWD", str(home / "Documents" / "proj"))
@@ -727,7 +727,7 @@ def _via_registry(name, args):
 
 def _via_claude_code_bridge(name, args, monkeypatch):
     import mcp.server as mcp_server
-    import model_tools
+    from tools import schemas as model_tools
     from agent.transports import hermes_tools_mcp_server as m
 
     class _RecordingServer:

@@ -201,8 +201,8 @@ def _signed_out_fidelity(launcher_key: str, kwargs: dict[str, Any]) -> Optional[
     if launcher_key.startswith("profile:") and "executable" in kwargs:
         return None
     try:
-        from tools import browser_launcher
-        from tools.browser_session_cloud import chromium_args
+        from browser import launcher as browser_launcher
+        from browser.session_cloud import chromium_args
         from tools.browser_tool_fidelity import signed_out_launch_args
         binary = kwargs.get("executable") or browser_launcher._resolve_executable()
         headed = browser_launcher._resolve_headed(kwargs.get("headed"), kwargs.get("env") or dict(os.environ))
@@ -353,7 +353,7 @@ def _backend_dead(session_info: dict[str, Any]) -> bool:
         return not sandbox_browser_alive(session_info)
     if features.get("real_profile"):
         # (fork) The driven real-profile browser is the lane's own Chrome for Testing, not the launcher's.
-        from tools.browser_session_real_profile import real_profile_alive
+        from browser.session_real_profile import real_profile_alive
         return not real_profile_alive(session_info.get("cdp_url"))
     launcher_key = session_info.get("launcher_key")
     if launcher_key:
@@ -426,6 +426,7 @@ def get_session_info(cache_key: Optional[str] = None) -> dict[str, Any]:
 
     # Cloud / CDP-override sessions get the supervisor here (dialogs, frame tree, vault fill). Local
     # browsers are attached by browser_exec per call under the task id.
+    assert session_info is not None
     if not (session_info.get("features") or {}).get("local"):
         ensure_cdp_supervisor(key)
     return session_info

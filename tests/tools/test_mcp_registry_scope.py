@@ -30,8 +30,8 @@ import contextlib
 import pytest
 
 import agent.secret_scope as secret_scope
-import toolsets
-import tools.mcp.client as mcp
+from tools import toolsets
+from tests.tools import _mcp_legacy as mcp
 from hermes_constants import (
     hermes_home_key,
     reset_hermes_home_override,

@@ -25,9 +25,10 @@ from hermes_platform.resolver.base import Effort
 from hermes_platform.resolver.core import CheckState
 from typing import Any, List, Optional
 from urllib.parse import urlparse
-from tools.mcp.state import _exc_str, _sanitize_error, _core
+from tools.mcp.models import _exc_str, _sanitize_error
 
 logger = logging.getLogger("tools.mcp.client")
+from tools.mcp import models as _models
 
 _ABI_MARKERS = ("NODE_MODULE_VERSION", "ERR_DLOPEN_FAILED")
 _MODULE_PATH = re.compile(r"'([^'\n]+?\.node)'|(\S+?\.node):")
@@ -116,7 +117,7 @@ def _jsonrpc_matches(exc: BaseException, codes: tuple, markers: tuple, code=None
 def _handshake_rejected_as_modern(exc: BaseException) -> bool:
     """True when a failed ``initialize`` signals a stateless-only (2026-07-28) server."""
     return _jsonrpc_matches(
-        exc, (_JSONRPC_UNSUPPORTED_PROTOCOL_VERSION, _core._JSONRPC_METHOD_NOT_FOUND),
+        exc, (_JSONRPC_UNSUPPORTED_PROTOCOL_VERSION, _models._JSONRPC_METHOD_NOT_FOUND),
         ("unsupported protocol version", str(_JSONRPC_UNSUPPORTED_PROTOCOL_VERSION)),
         code=getattr(exc, "code", None)) or _is_method_not_found_error(exc)
 
@@ -139,8 +140,8 @@ def _is_method_not_found_error(exc: BaseException) -> bool:
     case (#50028).
     """
     return _jsonrpc_matches(
-        exc, (_core._JSONRPC_METHOD_NOT_FOUND,),
-        (str(_core._JSONRPC_METHOD_NOT_FOUND), "method not found", "unknown method", "not found: ping"))
+        exc, (_models._JSONRPC_METHOD_NOT_FOUND,),
+        (str(_models._JSONRPC_METHOD_NOT_FOUND), "method not found", "unknown method", "not found: ping"))
 
 
 class InvalidMcpUrlError(ValueError):
@@ -236,10 +237,8 @@ def _make_http_rejection_recorder(sink: dict):
             try:
                 raw = await response.aread()  # buffered: the SDK's own aread() afterwards sees the same bytes
                 body = " ".join(raw[:_HTTP_REJECTION_BODY_CHARS * 4].decode("utf-8", "replace").split())
-            except Exception:  # the failure itself is still reported, just without the body
+            except Exception:
                 body = ""
-        # URL and body land in WARNING / ConnectionError text: a ``?token=`` credential must not ride
-        # along, including one a server or proxy echoes back in its error body.
         from agent.redact import redact_sensitive_text
         sink.update(status=response.status_code, method=response.request.method,
                     url=_shown_url(str(response.request.url)),
@@ -282,7 +281,7 @@ def _unwrap_exception_group(exc: BaseException) -> BaseException:
     ``KeyboardInterrupt``/``SystemExit`` leaf anywhere is re-raised, never flattened into a loggable
     error; a non-cancellation leaf is preferred over the ``CancelledError`` noise anyio sprays on siblings."""
     while isinstance(exc, BaseExceptionGroup) and exc.exceptions:
-        leaf: BaseException = exc.split((KeyboardInterrupt, SystemExit))[0]
+        leaf = exc.split((KeyboardInterrupt, SystemExit))[0]
         if leaf is not None:
             while isinstance(leaf, BaseExceptionGroup) and leaf.exceptions:
                 leaf = leaf.exceptions[0]
@@ -327,7 +326,6 @@ def _classify_mcp_failure(exc: BaseException) -> str:
                  or isinstance(root, (NonMcpEndpointError, McpCredentialsRejectedError, InvalidMcpUrlError,
                                       FileNotFoundError, NodeAbiMismatchError))
                  or (isinstance(root, OSError) and getattr(root, "errno", None) == errno.ENOENT)
-                 # 401/403 HTTPStatusError that _is_auth_error's type-gate missed (auth types not importable here)
                  or getattr(getattr(root, "response", None), "status_code", None) in (401, 403))
     return "permanent" if permanent else "transient"
 
@@ -336,7 +334,7 @@ def _validate_remote_mcp_url(server_name: str, url: Any) -> str:
     """The stripped URL if valid http(s); else InvalidMcpUrlError naming the server (non-string, other scheme —
     stdio servers use ``command`` — or empty host)."""
     def _bad(detail: str) -> InvalidMcpUrlError:
-        from agent.redact import redact_sensitive_text  # the detail echoes the URL, which can carry a credential
+        from agent.redact import redact_sensitive_text
         return InvalidMcpUrlError(
             f"Invalid MCP URL for '{server_name}': {redact_sensitive_text(detail, redact_url_credentials=True)}")
     if not isinstance(url, str):
@@ -346,7 +344,7 @@ def _validate_remote_mcp_url(server_name: str, url: Any) -> str:
         raise _bad("empty url")
     try:
         parsed = urlparse(stripped)
-    except Exception as exc:  # urlparse is very permissive — belt and braces
+    except Exception as exc:
         raise _bad(f"{stripped!r} ({exc})") from exc
     if parsed.scheme.lower() not in {"http", "https"}:
         raise _bad(f"scheme must be http or https, got {parsed.scheme!r} ({stripped!r})")
@@ -376,7 +374,7 @@ def _resolve_client_cert(server_name: str, config: dict):
         return expanded
     if not isinstance(raw_cert, (list, tuple)):
         cert_path = _expand(raw_cert, "client_cert")
-        return (cert_path, _expand(raw_key, "client_key")) if raw_key is not None else cert_path  # combined PEM
+        return (cert_path, _expand(raw_key, "client_key")) if raw_key is not None else cert_path
     if raw_key is not None:
         raise ValueError(f"{prefix}specify either client_cert as a list [cert, key] OR client_cert + client_key, not both")
     if len(raw_cert) not in (2, 3):
@@ -387,6 +385,13 @@ def _resolve_client_cert(server_name: str, config: dict):
     if not isinstance(raw_cert[2], str):
         raise ValueError(f"{prefix}client_cert[2] (key passphrase) must be a string")
     return (*pair, raw_cert[2])
+
+
+def _build_http_ssl_verify(ssl_verify: Any, client_cert: Any) -> Any:
+    """Delegate HTTP/mTLS verification context construction to canonical ``agent.ssl_verify``."""
+    from agent.ssl_verify import build_client_ssl_context  # health: allow PLC0415 -- keep agent.ssl_verify lazy on startup
+
+    return build_client_ssl_context(ssl_verify=ssl_verify, client_cert=client_cert)
 
 
 def _resolve_identity_header(server_name: str, config: dict):
@@ -450,6 +455,11 @@ def _make_redirect_header_stripper(httpx_mod, original_url, *, strict: bool = Fa
     def _build_client(**kwargs):
         client = httpx_mod.AsyncClient(**kwargs)
         base_build = getattr(type(client), "_build_redirect_request", None)
+        if base_build is None:
+            raise RuntimeError(
+                "httpx AsyncClient has no _build_redirect_request hook; "
+                "refusing to return client without redirect credential stripping"
+            )
 
         def _build_redirect_request(request, response):
             next_request = base_build(client, request, response)
@@ -469,20 +479,13 @@ def _make_redirect_header_stripper(httpx_mod, original_url, *, strict: bool = Fa
     return _build_client
 
 
-# Wire-body cap, applied at the httpx transport before the SDK buffers/JSON-parses a response. A
-# hostile or misbehaving remote MCP server can stream an unbounded catalog/tool-result body and none
-# of the post-parse limits (resource cap, tool-result truncation) run before the parse blows up.
-# Finite HTTP bodies are capped at this many bytes (a larger Content-Length is rejected up front);
-# each SSE *event* is capped, with the counter reset at completed event boundaries so a long-lived
-# stream and its keepalives have no cumulative limit. Violations raise the SDK httpx's ReadError and
-# flow through the ordinary transport teardown/reconnect path (#66092).
 _MCP_HTTP_MAX_BODY_BYTES = 10 * 1024 * 1024
 # An SSE event ends at a blank line: two consecutive line terminators. The spec allows CR,
 # LF, or CRLF terminators and permits mixing them, so the boundary is any of \n\n, \r\r,
 # \n\r, \r\n\r\n, \r\n\n, \r\n\r, \n\r\n, \r\r\n. "\r\n" alone is ONE terminator, not two:
 # the lookahead keeps a plain CRLF line ending from backtracking into a \r + \n boundary.
 _SSE_BOUNDARY_RE = re.compile(rb"(?:\r\n|\r(?!\n)|\n){2}")
-_SSE_BOUNDARY_CARRY = 3  # longest boundary ("\r\n\r\n") minus one byte
+_SSE_BOUNDARY_CARRY = 3
 
 
 def _shown_url(url: str) -> str:
@@ -504,19 +507,15 @@ def _make_mcp_body_cap_transport(httpx_mod, inner_transport, limit: int = _MCP_H
 
         async def __aiter__(self):
             counted = 0
-            tail = b""  # last _SSE_BOUNDARY_CARRY stream bytes; a boundary can straddle chunks
+            tail = b""
             async for chunk in self._inner:
                 if self._is_sse:
-                    # Charge each completed event once: the carried prefix plus bytes up to its
-                    # boundary must fit the cap, then the next event starts after it. Scan the
-                    # carried suffix plus this chunk so a boundary split across chunks is still
-                    # seen; bytes before len(tail) were already counted into `counted`.
                     window = tail + chunk
                     pos = 0
                     for match in _SSE_BOUNDARY_RE.finditer(window):
                         end = match.end()
                         if end <= len(tail):
-                            continue  # boundary completed inside the carried suffix: already counted
+                            continue
                         if counted + end - max(pos, len(tail)) > limit:
                             raise self._reject("SSE event")
                         counted, pos = 0, end
@@ -538,7 +537,7 @@ def _make_mcp_body_cap_transport(httpx_mod, inner_transport, limit: int = _MCP_H
         async def handle_async_request(self, request):
             response = await self._inner.handle_async_request(request)
             declared = response.headers.get("content-length")
-            with contextlib.suppress(ValueError):  # malformed header: the streamed cap still applies
+            with contextlib.suppress(ValueError):
                 if declared is not None and int(declared) > limit:
                     await response.aclose()
                     raise httpx_mod.ReadError(f"MCP HTTP response declares Content-Length {declared} > {limit} "
@@ -553,8 +552,6 @@ def _make_mcp_body_cap_transport(httpx_mod, inner_transport, limit: int = _MCP_H
     return _BodyCapTransport(inner_transport)
 
 
-# Node budget for ``_iter_exception_nodes`` (the visited set breaks cycles; this bounds acyclic blow-ups).
-# Well above ``sys.getrecursionlimit()`` so deep task-group nesting is fully scanned.
 _EXC_TRAVERSAL_MAX_NODES = 10_000
 
 
@@ -611,7 +608,7 @@ def _format_connect_error(exc: BaseException) -> str:
         return messages or [exc.__class__.__name__]
 
     abi = next((node for node in nodes if isinstance(node, NodeAbiMismatchError)), None)
-    if abi is not None:  # already the whole story, remedy included; the SDK's "Connection closed" adds nothing
+    if abi is not None:
         return _sanitize_error(str(abi))
     missing = _find_missing()
     if not missing:
@@ -633,7 +630,6 @@ def _optional_types(module: str, *names: str) -> list:
         return []
 
 
-# Lazily-built ``(auth_types, http_status_types)`` so this module imports without the SDK OAuth module.
 _AUTH_ERROR_TYPES: Optional[tuple] = None
 
 
@@ -642,9 +638,10 @@ def _get_auth_error_types() -> tuple:
     ``UnauthorizedError``), our ``OAuthNonInteractiveError``, and ``HTTPStatusError`` from both httpx
     flavours — a 401 may come from the SDK's own stack (``httpx2`` on mcp >= 2.0) or Hermes' pinned
     ``httpx``; the classes are unrelated and still need the 401 check in :func:`_is_auth_error`."""
+    from tools.mcp import connection as _conn  # health: allow PLC0415 -- avoid connection<->errors cycle
     global _AUTH_ERROR_TYPES
-    if not (_AUTH_ERROR_TYPES and _AUTH_ERROR_TYPES[0]):  # retry while empty (SDK may import later)
-        sdk_mod = _core.sdk_httpx()
+    if not (_AUTH_ERROR_TYPES and _AUTH_ERROR_TYPES[0]):
+        sdk_mod = _conn.sdk_httpx()
         http_types = tuple(dict.fromkeys(
             ([sdk_mod.HTTPStatusError] if sdk_mod is not None else []) + _optional_types("httpx", "HTTPStatusError")))
         auth_types = (*_optional_types("mcp.client.auth", "OAuthFlowError", "OAuthTokenError"),
@@ -662,13 +659,17 @@ def _is_auth_error(exc: BaseException) -> bool:
     return getattr(exc.response, "status_code", None) == 401 if isinstance(exc, http_types) else True
 
 
-# Lower-cased substrings meaning the transport session expired / was GC'd (OAuth token still valid).
-# Substrings (lower-cased match) that indicate the MCP server rejected the request because its server-side
-# transport session expired / was garbage-collected. See #13383.
 _SESSION_EXPIRED_MARKERS: tuple = (
     "invalid or expired session", "expired session", "session expired", "session not found",
     "unknown session", "session terminated", "closedresourceerror", "closed resource",
     "transport is closed", "connection closed", "broken pipe", "end of file")
+
+# The TS SDK's Streamable-HTTP session gate answers a session id a restarted server no longer knows
+# (README session example) or never initialized (its transport) with HTTP 400 and exactly these JSON-RPC
+# errors. Matched on code AND whole message: the same words inside another error (an -32602 whose text
+# quotes them) are an application answer, and stdio has no session gate at all.
+_TS_SESSION_GATE_CODE = -32000
+_TS_SESSION_GATE_MESSAGES = frozenset({"bad request: no valid session id provided", "bad request: server not initialized"})
 
 
 def _is_session_expired_error(exc: BaseException) -> bool:
@@ -695,6 +696,15 @@ def _is_session_expired_error(exc: BaseException) -> bool:
     return found
 
 
+def _is_ts_session_gate_error(exc: BaseException) -> bool:
+    """True if ``exc`` carries the TS SDK's HTTP session-gate rejection (see ``_TS_SESSION_GATE_MESSAGES``).
+    Only meaningful for an HTTP transport; the caller checks that."""
+    for current in _iter_exception_nodes(exc):
+        error = getattr(current, "error", None)
+        if (getattr(error, "code", None) == _TS_SESSION_GATE_CODE
+                and str(getattr(error, "message", "")).strip().lower() in _TS_SESSION_GATE_MESSAGES):
+            return True
+    return False
 
 
 LivenessKind = _Literal["static", "server_json", "interactive_session"]
@@ -850,13 +860,8 @@ def status(server_name: str) -> Status | None:
             elif probe.endpoint.state is not CheckState.PRESENT:
                 state = "endpoint_unavailable"
             else:
-                # The app runs and its endpoint answers: the only thing missing is Hermes' own
-                # MCP connection to it. Telling the user to "start" an app that IS running is
-                # the wrong instruction (#119975).
                 state = "hermes_not_connected"
     else:
-        # static / unknown liveness kinds cannot observe the app, so they cannot conclude it
-        # is not running; the honest answer is that Hermes is not connected (#119975).
         state = "hermes_not_connected"
     action, retry = _action(state, decl.name, declaration.gpu_label(decl.required_gpu))
     return Status(state, available, live, action, retry)
