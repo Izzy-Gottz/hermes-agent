@@ -340,7 +340,7 @@ def test_the_mcp_server_hands_the_clis_tool_use_id_to_the_tool(monkeypatch):
     from mcp.client.client import Client
 
     monkeypatch.setattr(m, "discover_external_mcp_servers", lambda: [])
-    monkeypatch.setattr(model_tools, "get_tool_definitions", lambda quiet_mode=True, **kw: [
+    monkeypatch.setattr("tools.schemas.get_tool_definitions", lambda quiet_mode=True, **kw: [
         {"type": "function", "function": {"name": "web_search", "parameters": {
             "type": "object", "properties": {"query": {"type": "string"}}}}}])
     seen = {}
@@ -349,7 +349,7 @@ def test_the_mcp_server_hands_the_clis_tool_use_id_to_the_tool(monkeypatch):
         seen["id"] = hw.CURRENT_TOOL_USE_ID.get()
         return "ok"
 
-    monkeypatch.setattr(model_tools, "handle_function_call", fake_call)
+    monkeypatch.setattr("tools.calls.handle_function_call", fake_call)
     server = m._build_server("claude-code")
 
     async def go():
