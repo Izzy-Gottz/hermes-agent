@@ -106,9 +106,9 @@ class TestLazyMcpRegistration:
         manifest still connects eagerly, exactly as before."""
         config = {"playwright": {"command": "npx", "args": []}}
         with patch("tools.mcp.client._MCP_AVAILABLE", True), \
-             patch("tools.mcp.schema_cache.get_cached_entry", return_value=None), \
-             patch("tools.mcp.loop._ensure_mcp_loop"), \
-             patch("tools.mcp.loop._run_on_mcp_loop") as mock_run:
+             patch("tools.mcp.schema.get_cached_entry", return_value=None), \
+             patch("tools.mcp.runtime._ensure_mcp_loop"), \
+             patch("tools.mcp.runtime._run_on_mcp_loop") as mock_run:
 
             _mcp_discovery.register_mcp_servers(config)
 
@@ -134,10 +134,10 @@ class TestLazyMcpRegistration:
         but a manifest on disk that matches this config's fingerprint."""
         config = {"playwright": {"command": "npx", "args": []}}
         with patch("tools.mcp.client._MCP_AVAILABLE", True), \
-             patch("tools.mcp.schema_cache.get_cached_entry",
+             patch("tools.mcp.schema.get_cached_entry",
                    return_value=_fake_cache_entry()), \
-             patch("tools.mcp.loop._ensure_mcp_loop"), \
-             patch("tools.mcp.loop._run_on_mcp_loop") as mock_run:
+             patch("tools.mcp.runtime._ensure_mcp_loop"), \
+             patch("tools.mcp.runtime._run_on_mcp_loop") as mock_run:
 
             names = _mcp_discovery.register_mcp_servers(config)
 

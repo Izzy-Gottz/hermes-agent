@@ -267,7 +267,7 @@ def _resolve_server_lazy(name: str, config: dict) -> bool:
     try:
         # get_cached_entry, not has_cached_entry: upstream a5bd246865 removed that compat name, and
         # the except below turned the ImportError into "never lazy" with no log line at all.
-        from tools.mcp.schema_cache import config_fingerprint, get_cached_entry
+        from tools.mcp.schema import config_fingerprint, get_cached_entry
 
         return get_cached_entry(name, config_fingerprint(config)) is not None
     except Exception:  # pragma: no cover - cache module missing

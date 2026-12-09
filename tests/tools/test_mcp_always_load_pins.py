@@ -151,8 +151,8 @@ def test_lazy_cache_start_honours_the_config_list():
         pinned = set(registered) & tool_pins.pinned()
         assert [n for n in pinned] == [_by_suffix(registered, "GMAIL_FETCH_EMAILS")]
     finally:
-        from tools.mcp.common import _core
-        from tools.mcp.scope import _server_key
+        from tools.mcp.state import _core
+        from tools.mcp.state import _server_key
         for n in registered:
             _deregister_mcp_tool_all_scopes("pinprobe_lazy", n)
         key = _server_key("pinprobe_lazy")

@@ -61,7 +61,7 @@ def test_mcp_field_reads_it_across_the_rename():
 
 def test_the_written_cache_entry_keeps_the_parameters(monkeypatch, tmp_path):
     """End to end: what actually lands on disk for a real SDK tool."""
-    from tools.mcp import schema_cache as msc
+    from tools.mcp import schema as msc
 
     monkeypatch.setattr(msc, "_cache_path", lambda: tmp_path / "cache.json")
 

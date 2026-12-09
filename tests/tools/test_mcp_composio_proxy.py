@@ -112,7 +112,7 @@ def _run(coro_or_factory, timeout=30):
 
 def _call(server, tool_name, args, name="composio"):
     with patch.dict(mcp_tool._servers, {name: server}), \
-         patch("tools.mcp.loop._run_on_mcp_loop", side_effect=_run), \
+         patch("tools.mcp.runtime._run_on_mcp_loop", side_effect=_run), \
          patch.dict(mcp_tool._server_error_counts, {}, clear=True):
         return mcp_tool_handlers._make_tool_handler(name, tool_name, 30.0)(args)
 
@@ -330,7 +330,7 @@ def _composio_session(server):
 def _registered_with_default_trust(monkeypatch):
     """Registration records a server's trust (``full`` when config sets none); these fakes skip
     registration, and a call with no record is now gated as untrusted."""
-    from tools.mcp.scope import _server_key
+    from tools.mcp.state import _server_key
     for name in ("composio", "other", "c", "stdio"):
         monkeypatch.setitem(mcp_tool._server_trust_levels, _server_key(name), mcp_tool._TRUST_FULL)
 
