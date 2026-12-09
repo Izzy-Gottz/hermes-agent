@@ -559,7 +559,7 @@ def _presence_in_child(detached: bool):
     import contextvars
     import threading
     from agent.delegation_context import delegated_child_context
-    from tools import delegate_tool_dispatch as dispatch
+    from agent.subagents import batch as dispatch
 
     seen = {}
 

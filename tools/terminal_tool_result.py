@@ -185,7 +185,7 @@ def _start_folder_note(env_type: str) -> dict | None:
     if env_type != "local":
         return None
     with _quiet("cwd fallback note"):
-        from tools.terminal_tool_config import take_cwd_fallback_note
+        from terminal_backends.config import take_cwd_fallback_note
         return take_cwd_fallback_note()
     return None
 

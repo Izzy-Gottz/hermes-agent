@@ -155,7 +155,7 @@ def test_a_stop_before_the_worker_registers_still_reaches_it():
 
 
 def test_a_yes_given_after_stop_starts_nothing(monkeypatch):
-    import model_tools
+    from tools import calls as model_tools
     ran = []
 
     def late_yes(name, args, *a, **k):
@@ -331,7 +331,7 @@ STUCK_SCRIPT = textwrap.dedent("""
     import subprocess, sys, threading, time
     from agent.transports.hermes_tool_bridge import bridge_hold
     from agent.transports.hermes_tools_mcp_server import end_commands_with_this_process
-    from tools import browser_use_cli, interrupt
+    from tools import browser_use_cli, context as interrupt
     BEATS = "import sys, time\\nfor n in range(200):\\n    open(sys.argv[1], 'a').write('.'); time.sleep(0.1)"
     interrupt.is_interrupted = lambda *a, **k: False
     end_commands_with_this_process()

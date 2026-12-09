@@ -112,7 +112,7 @@ def _run(coro_or_factory, timeout=30):
 
 def _call(server, tool_name, args, name="composio"):
     with patch.dict(mcp_tool._servers, {name: server}), \
-         patch("tools.mcp_tool_loop._run_on_mcp_loop", side_effect=_run), \
+         patch("tools.mcp.loop._run_on_mcp_loop", side_effect=_run), \
          patch.dict(mcp_tool._server_error_counts, {}, clear=True):
         return mcp_tool_handlers._make_tool_handler(name, tool_name, 30.0)(args)
 
@@ -137,7 +137,7 @@ class TestDiscovery:
     def test_reads_are_labelled_reads_and_everything_else_is_not(self):
         """A preloaded tool carried Composio's readOnlyHint; Moe's send gate
         reads it. Without it every Gmail read would ask as if it could send."""
-        from tools.mcp_tool_registration import _annotation_read_only_hint
+        from tools.mcp.registration import _annotation_read_only_hint
         s = _augment(_server())
         by = {t.name: t for t in s._tools}
         assert _annotation_read_only_hint(by["GMAIL_FETCH_EMAILS"]) is True
@@ -486,7 +486,7 @@ class TestPinnedWhenConnected:
         listed = [SimpleNamespace(name=n) for n in META]
         tools = proxy.proxied_tools(listed, LIVE_SCHEMAS, ["GMAIL_SEND_EMAIL", "GMAIL_FETCH_EMAILS"],
                                     (), accounts)
-        from tools.mcp_tool_registration import _tool_marks_always_load
+        from tools.mcp.registration import _tool_marks_always_load
         return {t.name: _tool_marks_always_load(t) for t in tools}
 
     def test_a_connected_service_is_pinned(self):

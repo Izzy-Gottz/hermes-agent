@@ -31,7 +31,7 @@ from pathlib import Path
 
 import pytest
 
-import model_tools
+from tools import schemas as model_tools
 from tools.registry import CHECK_FN_CACHE_BYPASS, check_fn_cache_scope, registry
 
 

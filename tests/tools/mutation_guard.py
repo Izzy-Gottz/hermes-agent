@@ -37,9 +37,9 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-MCP = ROOT / "tools/mcp_tool_handlers.py"  # composio defaults live beside the handler since the upstream split
+MCP = ROOT / "tools/mcp/handlers.py"  # composio defaults live beside the MCP tool handler
 SKILLS = ROOT / "tools/skills_tool.py"
-REGISTRATION = ROOT / "tools/mcp_tool_registration.py"  # schema-cache write-through lives here since the split
+REGISTRATION = ROOT / "tools/mcp/registration.py"  # schema-cache write-through
 CRON = ROOT / "cron/scheduler_preflight.py"  # preflight moved here in the Sep 2026 upstream split
 
 COMPOSIO_TESTS = ["tests/tools/test_mcp_composio_defaults.py"]

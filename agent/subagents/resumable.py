@@ -410,7 +410,7 @@ STOPPED_BY_PERSON = "the person stopped its job"
 
 
 def _stopped_by_person(child: Any) -> bool:
-    from tools.async_delegation import stop_requested
+    from agent.subagents.background import stop_requested
     return stop_requested(getattr(child, "_delegation_unit_id", None))
 
 

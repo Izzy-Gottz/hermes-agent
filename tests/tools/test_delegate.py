@@ -1629,10 +1629,8 @@ class TestForcedSynchronousDelegation(unittest.TestCase):
         """_model_background_value is documented as the mirror of
         _dispatch_delegate_task for the rare case the intercept is bypassed;
         the two must not disagree about a bridged call."""
-        from agent.subagents.spawn import (
-            _model_background_value,
-            forced_synchronous_delegation,
-        )
+        from agent.subagents.spawn import forced_synchronous_delegation
+        from tools.delegate_task_tool import _model_background_value
 
         parent = _make_mock_parent(depth=0)
         self.assertTrue(_model_background_value({}, parent))

@@ -137,10 +137,10 @@ def _modal_unavailable_reason(modal_state: dict[str, Any]) -> tuple[str, str]:
 def _build_local_env(*, cwd, timeout, local_config=None, **_):
     # (fork) terminal.run_as_user: every command (and every file-tool operation) runs as that uid.
     # Resolved here, failing closed: a configured user that cannot be honoured raises, never runs local.
-    from tools.environments import run_as
+    from terminal_backends import run_as
     target = run_as.resolve()
     if target is not None:
-        from tools.environments.local import SandboxedLocalEnvironment
+        from terminal_backends.local import SandboxedLocalEnvironment
         return SandboxedLocalEnvironment(cwd=cwd, timeout=timeout,
                                          persistent=(local_config or {}).get("persistent", True), target=target)
     return _LocalEnvironment(cwd=cwd, timeout=timeout, persistent=(local_config or {}).get("persistent", True))

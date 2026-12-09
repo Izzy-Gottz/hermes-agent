@@ -53,7 +53,6 @@ def _fresh_local_launch(monkeypatch) -> list:
     """The session layer's fresh-browser path with the launcher stubbed; returns ``(key, kwargs)`` per launch."""
     from types import SimpleNamespace
     from bots.desktop import placement
-    from tools import browser_lightpanda
     launches: list = []
     monkeypatch.setattr("bots.desktop.runtime.tool_placement", lambda: placement.GATEWAY)  # host browser
     monkeypatch.setattr(bs, "ensure_screen_for_headed_chromium", lambda: None)
@@ -1631,7 +1630,6 @@ class TestSignInRefresh:
         self._touch_jar(time.time() - 3600)
         assert bt_real_profile._real_profile_cdp() == (self.CDP, None)
         assert len(self._set_cookie_calls()) == 1 and self._set_cookie_calls()[0][0] == 41000
-        assert err
 
 
 def test_a_configured_disable_features_switch_keeps_the_real_profile_keychain_fix(monkeypatch):

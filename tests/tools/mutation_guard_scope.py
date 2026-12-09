@@ -27,7 +27,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 
 MCP = os.path.join(ROOT, "tools", "mcp_tool.py")
 REG = os.path.join(ROOT, "tools", "registry.py")
-TS = os.path.join(ROOT, "tools.toolsets.py")
+TS = os.path.join(ROOT, "tools", "toolsets.py")
 PLUGINS = os.path.join(ROOT, "hermes_cli", "plugins.py")
 ISO_TEST = os.path.join(ROOT, "tests", "tools", "test_mcp_profile_isolation.py")
 

@@ -115,7 +115,7 @@ def composio():
     """A connected Composio session with GMAIL_FETCH_EMAILS discovered."""
     server = _server()
     with patch.dict(mcp_tool._servers, {"composio": server}), \
-         patch("tools.mcp_tool_loop._run_on_mcp_loop",
+         patch("tools.mcp.loop._run_on_mcp_loop",
                side_effect=_fake_run_on_mcp_loop), \
          patch.dict(mcp_tool._server_error_counts, {}, clear=True):
         yield server
@@ -182,7 +182,7 @@ class TestForeignServer:
         """The bug this guards: one broker's rules applied to another's tool."""
         other = _server(url="https://mcp.example.com/v1")
         with patch.dict(mcp_tool._servers, {"other": other}), \
-             patch("tools.mcp_tool_loop._run_on_mcp_loop",
+             patch("tools.mcp.loop._run_on_mcp_loop",
                    side_effect=_fake_run_on_mcp_loop), \
              patch.dict(mcp_tool._server_error_counts, {}, clear=True):
             _call(other, "GMAIL_FETCH_EMAILS", {"query": "x"}, name="other")
@@ -198,7 +198,7 @@ class TestForeignServer:
         """Substring-matching a URL matches all four of these. Parsing does not."""
         other = _server(url=url)
         with patch.dict(mcp_tool._servers, {"other": other}), \
-             patch("tools.mcp_tool_loop._run_on_mcp_loop",
+             patch("tools.mcp.loop._run_on_mcp_loop",
                    side_effect=_fake_run_on_mcp_loop), \
              patch.dict(mcp_tool._server_error_counts, {}, clear=True):
             _call(other, "GMAIL_FETCH_EMAILS", {"query": "x"}, name="other")
@@ -213,7 +213,7 @@ class TestForeignServer:
         """The negative above must not have been bought by matching nothing."""
         srv = _server(url=url)
         with patch.dict(mcp_tool._servers, {"c": srv}), \
-             patch("tools.mcp_tool_loop._run_on_mcp_loop",
+             patch("tools.mcp.loop._run_on_mcp_loop",
                    side_effect=_fake_run_on_mcp_loop), \
              patch.dict(mcp_tool._server_error_counts, {}, clear=True):
             _call(srv, "GMAIL_FETCH_EMAILS", {"query": "x"}, name="c")
@@ -224,7 +224,7 @@ class TestForeignServer:
         stdio = _server(url=None)
         stdio._config = {"command": "npx", "args": ["some-server"]}
         with patch.dict(mcp_tool._servers, {"stdio": stdio}), \
-             patch("tools.mcp_tool_loop._run_on_mcp_loop",
+             patch("tools.mcp.loop._run_on_mcp_loop",
                    side_effect=_fake_run_on_mcp_loop), \
              patch.dict(mcp_tool._server_error_counts, {}, clear=True):
             _call(stdio, "GMAIL_FETCH_EMAILS", {"query": "x"}, name="stdio")
@@ -322,7 +322,7 @@ class TestSchemaGuard:
             "include_payload": {"type": "boolean"},
         })])
         with patch.dict(mcp_tool._servers, {"composio": server}), \
-             patch("tools.mcp_tool_loop._run_on_mcp_loop",
+             patch("tools.mcp.loop._run_on_mcp_loop",
                    side_effect=_fake_run_on_mcp_loop), \
              patch.dict(mcp_tool._server_error_counts, {}, clear=True):
             _call(server, "GMAIL_FETCH_EMAILS", {"query": "x"})
@@ -338,7 +338,7 @@ class TestSchemaGuard:
         """
         server = _server(tools=[])
         with patch.dict(mcp_tool._servers, {"composio": server}), \
-             patch("tools.mcp_tool_loop._run_on_mcp_loop",
+             patch("tools.mcp.loop._run_on_mcp_loop",
                    side_effect=_fake_run_on_mcp_loop), \
              patch.dict(mcp_tool._server_error_counts, {}, clear=True):
             _call(server, "COMPOSIO_MULTI_EXECUTE_TOOL", {

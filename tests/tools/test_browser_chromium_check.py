@@ -13,7 +13,7 @@ import sys
 
 import pytest
 
-from tools import browser_launcher as launcher
+from browser import launcher as launcher
 from tools import browser_tool_install as bt_install
 
 

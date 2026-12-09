@@ -498,7 +498,7 @@ def real_profile_launches(tmp_path, monkeypatch):
         lane._real_profile_chrome_procs.append(proc)
         return port, None
     monkeypatch.setattr(lane, "_launch_driven_browser", launch_driven)
-    monkeypatch.setattr("tools.browser_lightpanda._terminate", lambda proc, what="": stopped.append(proc.pid))
+    monkeypatch.setattr("browser.lightpanda._terminate", lambda proc, what="": stopped.append(proc.pid))
     return stopped
 
 
