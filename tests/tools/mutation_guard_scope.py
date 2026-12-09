@@ -25,7 +25,7 @@ import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-MCP = os.path.join(ROOT, "tools", "mcp_tool.py")
+MCP = os.path.join(ROOT, "tools", "mcp", "client.py")
 REG = os.path.join(ROOT, "tools", "registry.py")
 TS = os.path.join(ROOT, "tools", "toolsets.py")
 PLUGINS = os.path.join(ROOT, "hermes_cli", "plugins.py")
@@ -38,7 +38,7 @@ ALIAS_TESTS = "tests/tools/test_registry_scoped_aliases.py"
 SCOPE_TEST_FILE = os.path.join(
     ROOT, "tests", "tools", "test_mcp_registry_scope.py"
 )
-MCP_TESTS = "tests/tools/test_mcp_tool.py"
+MCP_TESTS = "tests/tools/mcp/test_mcp_tool.py"
 ISO_TESTS = "tests/tools/test_mcp_profile_isolation.py"
 TOOLSET_TESTS = "tests/test_toolsets.py"
 PLUGIN_TESTS = "tests/hermes_cli/test_plugins.py"
@@ -255,7 +255,7 @@ MUTATIONS = [
         "memo",
         "the membership memo drops the scope from its lookup AND write key",
         TS,
-        '''*_registry_generation(), _registry_scope_key())''',
+        '''*_registry_generation(), _registry_call("current_scope_key", ""))''',
         '''*_registry_generation(), None)''',
         ALIAS_TESTS,
     ),
