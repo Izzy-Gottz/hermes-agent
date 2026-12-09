@@ -819,7 +819,7 @@ def end_commands_with_this_process() -> None:
     def _end(signum, frame):
         signal.signal(signum, signal.SIG_DFL)
         try:
-            from terminal_backends.environment import kill_live_foreground_processes
+            from terminal_backends.environment_foreground import kill_live_foreground_processes
             kill_live_foreground_processes(now=True)
         finally:
             os.kill(os.getpid(), signum)
