@@ -570,7 +570,7 @@ def test_zoom_and_move_dispatch(monkeypatch, fake_screencapture):
     reset_backend()
     monkeypatch.setattr(tool, "_get_backend", lambda session_id="": b)
     # upstream acquires through _backend_for_call (cache-validated); hand it the same backend
-    monkeypatch.setattr(tool, "_backend_for_call", lambda session_id="": __import__("contextlib").nullcontext(tool._get_backend(session_id)))
+    monkeypatch.setattr(tool, "_backend_for_call", lambda session_id="", device_task=None: __import__("contextlib").nullcontext(tool._get_backend(session_id)))
     monkeypatch.setenv("HERMES_MCP_TOOL_PROFILE", "claude-code")
     shot = tool.handle_computer_use({"action": "capture", "mode": "vision"})
     assert isinstance(shot, dict) and shot["_multimodal"]
@@ -684,7 +684,7 @@ def test_force_quit_and_lock_combos_are_hard_blocked(monkeypatch):
     reset_backend()
     monkeypatch.setattr(tool, "_get_backend", lambda session_id="": b)
     # upstream acquires through _backend_for_call (cache-validated); hand it the same backend
-    monkeypatch.setattr(tool, "_backend_for_call", lambda session_id="": __import__("contextlib").nullcontext(tool._get_backend(session_id)))
+    monkeypatch.setattr(tool, "_backend_for_call", lambda session_id="", device_task=None: __import__("contextlib").nullcontext(tool._get_backend(session_id)))
     for combo in ("cmd+option+esc", "cmd+alt+escape", "cmd-option-shift-escape", "ctrl+cmd+q", "cmd+shift+q"):
         out = tool.handle_computer_use({"action": "key", "keys": combo})
         assert "blocked key combo" in out, combo
@@ -706,7 +706,7 @@ def _tool_with(monkeypatch, b):
     reset_backend()
     monkeypatch.setattr(tool, "_get_backend", lambda session_id="": b)
     # upstream acquires through _backend_for_call (cache-validated); hand it the same backend
-    monkeypatch.setattr(tool, "_backend_for_call", lambda session_id="": __import__("contextlib").nullcontext(tool._get_backend(session_id)))
+    monkeypatch.setattr(tool, "_backend_for_call", lambda session_id="", device_task=None: __import__("contextlib").nullcontext(tool._get_backend(session_id)))
     return tool
 
 
