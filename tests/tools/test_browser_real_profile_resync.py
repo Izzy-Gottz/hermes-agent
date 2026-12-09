@@ -23,8 +23,8 @@ from unittest.mock import Mock, patch
 import pytest
 
 import hermes_cli.browser_connect as bc
-import tests.tools.test_browser_real_profile as base
-from tests.tools.test_browser_real_profile import bt_real_profile
+import tests.browser.test_browser_real_profile as base
+from tests.browser.test_browser_real_profile import bt_real_profile
 
 AUTH_DBS = ("Login Data", "Login Data For Account", "Web Data")
 

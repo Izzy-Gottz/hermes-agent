@@ -183,13 +183,13 @@ class TestLazyDefaultsToTheCachedManifest:
         monkeypatch.delenv("HERMES_MCP_LAZY_WHEN_CACHED", raising=False)
 
     def test_no_cached_manifest_still_connects_eagerly(self, tmp_path, monkeypatch):
-        from tools.mcp_tool_discovery import _resolve_server_lazy
+        from tools.mcp.discovery import _resolve_server_lazy
 
         self._isolate(tmp_path, monkeypatch)
         assert _resolve_server_lazy("srv", self._cfg()) is False
 
     def test_a_cached_manifest_makes_it_lazy(self, tmp_path, monkeypatch):
-        from tools.mcp_tool_discovery import _resolve_server_lazy
+        from tools.mcp.discovery import _resolve_server_lazy
 
         self._isolate(tmp_path, monkeypatch)
         cfg = self._cfg()
@@ -197,7 +197,7 @@ class TestLazyDefaultsToTheCachedManifest:
         assert _resolve_server_lazy("srv", cfg) is True
 
     def test_a_manifest_for_a_DIFFERENT_config_does_not_count(self, tmp_path, monkeypatch):
-        from tools.mcp_tool_discovery import _resolve_server_lazy
+        from tools.mcp.discovery import _resolve_server_lazy
 
         self._isolate(tmp_path, monkeypatch)
         cfg = self._cfg()
@@ -206,7 +206,7 @@ class TestLazyDefaultsToTheCachedManifest:
         assert _resolve_server_lazy("srv", moved) is False
 
     def test_an_expired_manifest_does_not_count(self, tmp_path, monkeypatch):
-        from tools.mcp_tool_discovery import _resolve_server_lazy
+        from tools.mcp.discovery import _resolve_server_lazy
 
         self._isolate(tmp_path, monkeypatch)
         cfg = self._cfg()
@@ -217,7 +217,7 @@ class TestLazyDefaultsToTheCachedManifest:
         assert _resolve_server_lazy("srv", cfg) is False
 
     def test_explicit_config_always_wins(self, tmp_path, monkeypatch):
-        from tools.mcp_tool_discovery import _resolve_server_lazy
+        from tools.mcp.discovery import _resolve_server_lazy
 
         self._isolate(tmp_path, monkeypatch)
         cfg = self._cfg()
@@ -229,7 +229,7 @@ class TestLazyDefaultsToTheCachedManifest:
         """restart_mcp_servers_with_new_inputs promises a live server on the new inputs; the
         cached-manifest default would hand it a registration with no session instead. An
         explicit ``lazy: true`` still wins."""
-        from tools import mcp_tool_discovery as disc
+        from tools.mcp import discovery as disc
 
         self._isolate(tmp_path, monkeypatch)
         cfg = self._cfg()
@@ -240,7 +240,7 @@ class TestLazyDefaultsToTheCachedManifest:
         assert disc._resolve_server_lazy("srv", {**cfg, "lazy": True}) is True
 
     def test_the_env_escape_hatch_restores_the_old_default(self, tmp_path, monkeypatch):
-        from tools.mcp_tool_discovery import _resolve_server_lazy
+        from tools.mcp.discovery import _resolve_server_lazy
 
         self._isolate(tmp_path, monkeypatch)
         cfg = self._cfg()

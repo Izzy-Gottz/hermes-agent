@@ -1758,7 +1758,7 @@ class SandboxedLocalEnvironment(LocalEnvironment):
 
     def __init__(self, cwd: str = "", timeout: int = 60, env: dict | None = None, persistent: bool = True,
                  target=None):
-        from tools.environments import run_as
+        from terminal_backends import run_as
         self._run_as = target or run_as.resolve()
         if self._run_as is None:
             raise run_as.RunAsUnavailable("SandboxedLocalEnvironment needs terminal.run_as_user")
@@ -1767,7 +1767,7 @@ class SandboxedLocalEnvironment(LocalEnvironment):
         self.init_session()
 
     def _confine(self, cwd: str) -> str:
-        from tools.environments import run_as
+        from terminal_backends import run_as
         home = self._run_as.home
         if cwd and os.path.isabs(cwd) and run_as.within(cwd, home):
             return cwd
@@ -1795,7 +1795,7 @@ class SandboxedLocalEnvironment(LocalEnvironment):
 
     def _run_bash(self, cmd_string: str, *, login: bool = False, timeout: int = 120,
                   stdin_data: str | None = None) -> subprocess.Popen:
-        from tools.environments import run_as
+        from terminal_backends import run_as
         bash = _find_bash()
         base_env = _make_run_env(self.env)
         child_env = run_as.clean_env(self._run_as, extra=self.env, base=base_env)
@@ -1827,7 +1827,7 @@ class SandboxedLocalEnvironment(LocalEnvironment):
         """TERM the target's members of the group, then the base teardown (sudo relays TERM and is
         KILLed after the grace), then KILL whatever of the target's is left: the gateway's own
         killpg reaches only sudo (measured)."""
-        from tools.environments import run_as
+        from terminal_backends import run_as
         pgid = self._pgid(proc)
         run_as.kill_group(self._run_as, pgid, signal.SIGTERM)
         try:
@@ -1836,12 +1836,12 @@ class SandboxedLocalEnvironment(LocalEnvironment):
             run_as.kill_group(self._run_as, pgid, signal.SIGKILL)
 
     def _force_kill_process(self, proc):
-        from tools.environments import run_as
+        from terminal_backends import run_as
         run_as.kill_group(self._run_as, self._pgid(proc), signal.SIGKILL)
         super()._force_kill_process(proc)
 
     def cleanup(self):
-        from tools.environments import run_as
+        from terminal_backends import run_as
         with contextlib.suppress(Exception):
             # "${1%.sh}"-*.sh*: delegated children's per-task snapshots (``_task_snapshot_path``).
             run_as.run(self._run_as, ["/bin/sh", "-c", 'rm -f -- "$1" "$2" "$1".tmp.* "${1%.sh}"-*.sh*', "sh",

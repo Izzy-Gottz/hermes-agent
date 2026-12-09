@@ -327,7 +327,8 @@ def test_the_kept_profile_says_the_same_while_the_browser_is_pending(browser_sto
 
 
 def test_browser_exec_says_the_same_while_the_browser_is_pending(browser_store, monkeypatch):
-    from tools import browser_session, browser_use_cli
+    from browser import session as browser_session
+    from tools import browser_use_cli
 
     _, store, _ = browser_store
 

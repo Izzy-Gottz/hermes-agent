@@ -342,7 +342,7 @@ def test_browser_on_with_an_unusable_user_launches_nothing(tmp_path, monkeypatch
 
 def test_stopping_the_browser_kills_its_group_as_the_browser_uid(tmp_path, monkeypatch):
     import tools.browser_tool_real_profile as rp
-    import tools.browser_lightpanda as lp
+    import browser.lightpanda as lp
     t = _browser_target(tmp_path)
     monkeypatch.setattr(lp, "_terminate", lambda proc, what="": None)
     calls = []

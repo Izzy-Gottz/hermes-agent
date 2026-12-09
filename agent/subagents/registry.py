@@ -296,7 +296,7 @@ def recall_scope(agent: Any) -> tuple[list, str]:
         from gateway.session_context import get_session_env
         if get_session_env("HERMES_SESSION_PLATFORM", "") == "api_server":
             ids.append(get_session_env("HERMES_SESSION_CHAT_ID", "") or "")
-        from tools.approval_context import get_current_session_key
+        from approval.context import get_current_session_key
         owner = str(get_current_session_key(default="") or "")
     except Exception:
         logger.debug("recall scope: session context unavailable", exc_info=True)

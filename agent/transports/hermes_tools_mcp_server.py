@@ -718,7 +718,7 @@ def _build_server(profile: Optional[str] = None) -> Any:
                     # at claude_code.silence_timeout. Cheap insurance: one
                     # AF_UNIX connect per call, and measured on 2.1.252 the
                     # CLI keeps streaming during a tool call anyway.
-                    from tools.approval_human_wait import bound_tool_use
+                    from approval.human_wait import bound_tool_use
                     with bridge_hold() as hold, bound_tool_use(tool_use_id):
                         if hold.stopped:
                             from tools.context import NOT_STARTED_STOPPED

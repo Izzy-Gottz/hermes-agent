@@ -315,7 +315,7 @@ def _via_claude_code_bridge(name, args, monkeypatch):
     server, whose per-tool handler runs handle_function_call then to_mcp_content. Built for real
     by _build_server; only the SDK server object records the handlers instead of serving them."""
     import mcp.server as mcp_server
-    import model_tools
+    from tools import schemas as model_tools
     from agent.transports import hermes_tools_mcp_server as m
 
     class _RecordingServer:
@@ -328,7 +328,7 @@ def _via_claude_code_bridge(name, args, monkeypatch):
     monkeypatch.setattr(mcp_server, "MCPServer", _RecordingServer)
     monkeypatch.setattr(m, "discover_external_mcp_servers", lambda: [])
     monkeypatch.setattr(m, "tools_to_offer", lambda *a, **k: [name])
-    monkeypatch.setattr(model_tools, "get_tool_definitions", lambda *a, **k: [
+    monkeypatch.setattr("tools.schemas.get_tool_definitions", lambda *a, **k: [
         {"type": "function", "function": {"name": name, "parameters": {"type": "object", "properties": {
             k: {"type": "string"} for k in args}}}}])
     server = m._build_server("claude-code")

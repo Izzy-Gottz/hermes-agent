@@ -188,7 +188,7 @@ def _completion_text(rec: Dict[str, Any]) -> str:
     if not isinstance(event, dict):
         return ""
     try:
-        from tools.process_registry_notifications import format_process_notification
+        from agent.completion_notices.rendering import format_process_notification
         text = format_process_notification(event) or ""
     except Exception:
         logger.debug("delegation recall: could not format %s", rec.get("delegation_id"), exc_info=True)

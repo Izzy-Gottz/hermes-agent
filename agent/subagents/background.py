@@ -1391,7 +1391,7 @@ def interrupt_delegation(delegation_id: str, reason: str = "stop_requested") -> 
             record["_stop_requested"] = already
         return "failed"
     try:
-        from tools.delegate_tool_resumable import note_unit_stopped
+        from agent.subagents.resumable import note_unit_stopped
         note_unit_stopped(delegation_id)
     except Exception:  # health: allow BLE001 -- the job was signalled; each child's own stop record says it too
         logger.warning("interrupt_delegation: %s could not be recorded as not to be resumed", delegation_id,

@@ -97,7 +97,7 @@ class TestPluginHandOff:
     def test_the_plugins_own_delivery_arriving_marks_it_seen_without_a_second_copy(self):
         evt = _finished("deleg_a")
         _hand_to_plugin("deleg_a")
-        from tools.process_registry_notifications import format_process_notification
+        from agent.completion_notices.rendering import format_process_notification
         plugin_turn = "(Background note…)\n<helper-result>\n" + format_process_notification(evt) + "\n</helper-result>"
         assert recall.turn_preamble([SESSION], OWNER, plugin_turn, fresh=False) == ""
         assert _state("deleg_a") == ("delivered", "plugin-turn")
@@ -106,7 +106,7 @@ class TestPluginHandOff:
         evt = _finished("deleg_a")
         _hand_to_plugin("deleg_a")
         assert recall.turn_preamble([SESSION], OWNER, "hi", fresh=False)
-        from tools.process_registry_notifications import format_process_notification
+        from agent.completion_notices.rendering import format_process_notification
         late = recall.turn_preamble([SESSION], OWNER, format_process_notification(evt), fresh=False)
         assert "already given to you" in late
         assert "Platforms: 12 compared" not in late  # the preamble does not inject it a second time

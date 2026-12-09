@@ -316,8 +316,7 @@ class TestExternalMcpPassthrough:
     def _build(self, monkeypatch, defs, discovered=("mcp__pulse__run_sql",)):
         import mcp.server as mcp_server
         from agent.transports import hermes_tools_mcp_server as m
-        import model_tools
-
+        from tools import schemas as model_tools
         monkeypatch.setattr(mcp_server, "MCPServer", _RecordingServer)
         monkeypatch.setattr(m, "discover_external_mcp_servers", lambda: list(discovered))
         seen = {}
@@ -330,7 +329,7 @@ class TestExternalMcpPassthrough:
                 seen.update(kw or {"_first": True})
             return [{"type": "function", "function": {"name": n, "parameters": {}}} for n in defs]
 
-        monkeypatch.setattr(model_tools, "get_tool_definitions", fake_defs)
+        monkeypatch.setattr("tools.schemas.get_tool_definitions", fake_defs)
         return m._build_server("claude-code"), seen
 
     def test_declared_tools_survive_upstream_deferral(self, monkeypatch):
@@ -344,7 +343,7 @@ class TestExternalMcpPassthrough:
         affordable."""
         import mcp.server as mcp_server
         from agent.transports import hermes_tools_mcp_server as m
-        import model_tools
+        from tools import schemas as model_tools
         monkeypatch.setattr(mcp_server, "MCPServer", _RecordingServer)
         monkeypatch.setattr(m, "discover_external_mcp_servers", lambda: [])
         assembled = ["terminal", "web_search"]
@@ -354,7 +353,7 @@ class TestExternalMcpPassthrough:
             names = raw if skip_tool_search_assembly else assembled
             return [{"type": "function", "function": {"name": n, "parameters": {}}} for n in names]
 
-        monkeypatch.setattr(model_tools, "get_tool_definitions", fake_defs)
+        monkeypatch.setattr("tools.schemas.get_tool_definitions", fake_defs)
         server = m._build_server("claude-code")
         assert "computer_use" in server.tools
         assert "cronjob_manage" in server.tools
@@ -433,7 +432,7 @@ class TestAgentLoopToolsOverTheBridge:
 
     def _build(self, monkeypatch, names, *, bridge=None, offered=None):
         import mcp.server as mcp_server
-        import model_tools
+        from tools import schemas as model_tools
         from agent.transports import hermes_tools_mcp_server as m
         from agent.transports.hermes_tool_bridge import (
             BRIDGE_SOCKET_ENV, BRIDGE_TOKEN_ENV, BRIDGE_TOOLS_ENV,
@@ -441,8 +440,7 @@ class TestAgentLoopToolsOverTheBridge:
 
         monkeypatch.setattr(mcp_server, "MCPServer", _RecordingServer)
         monkeypatch.setattr(m, "discover_external_mcp_servers", lambda: [])
-        monkeypatch.setattr(
-            model_tools, "get_tool_definitions", lambda **kw: self._defs(names)
+        monkeypatch.setattr("tools.schemas.get_tool_definitions", lambda **kw: self._defs(names)
         )
         monkeypatch.delenv(BRIDGE_TOOLS_ENV, raising=False)
         if bridge is None:
@@ -499,7 +497,7 @@ class TestAgentLoopToolsOverTheBridge:
             bridge.close()
 
     def test_a_bridged_call_runs_on_the_parent_not_here(self, monkeypatch, tmp_path):
-        import model_tools
+        from tools import schemas as model_tools
         from agent.transports.hermes_tool_bridge import ToolBridge
 
         seen = []
@@ -509,9 +507,7 @@ class TestAgentLoopToolsOverTheBridge:
         )
         bridge.start()
         try:
-            monkeypatch.setattr(
-                model_tools,
-                "handle_function_call",
+            monkeypatch.setattr("tools.calls.handle_function_call",
                 lambda *a, **k: pytest.fail("a bridged tool must not dispatch locally"),
             )
             server = self._build(monkeypatch, ["delegate_task", "web_search"], bridge=bridge)
@@ -535,15 +531,14 @@ class TestAgentLoopToolsOverTheBridge:
         assert out["tool"] == "delegate_task" and "not answering" in out["error"]
 
     def test_unbridged_tools_still_dispatch_locally(self, monkeypatch, tmp_path):
-        import model_tools
+        from tools import schemas as model_tools
         from agent.transports.hermes_tool_bridge import ToolBridge
 
         bridge = ToolBridge(lambda *_: pytest.fail("web_search is not bridged"),
                             directory=str(tmp_path))
         bridge.start()
         try:
-            monkeypatch.setattr(
-                model_tools, "handle_function_call", lambda name, args: f"local:{name}"
+            monkeypatch.setattr("tools.calls.handle_function_call", lambda name, args: f"local:{name}"
             )
             server = self._build(monkeypatch, ["web_search"], bridge=bridge)
             assert server.tools["web_search"](query="x") == "local:web_search"
@@ -565,7 +560,7 @@ class TestLocalToolsHoldTheLine:
         import time
 
         import mcp.server as mcp_server
-        import model_tools
+        from tools import schemas as model_tools
         from agent.transports import hermes_tools_mcp_server as m
         from agent.transports.hermes_tool_bridge import (
             BRIDGE_SOCKET_ENV, BRIDGE_TOKEN_ENV, ToolBridge,
@@ -583,12 +578,11 @@ class TestLocalToolsHoldTheLine:
 
         monkeypatch.setattr(mcp_server, "MCPServer", _RecordingServer)
         monkeypatch.setattr(m, "discover_external_mcp_servers", lambda: [])
-        monkeypatch.setattr(
-            model_tools, "get_tool_definitions",
+        monkeypatch.setattr("tools.schemas.get_tool_definitions",
             lambda **kw: [{"type": "function",
                            "function": {"name": "terminal", "parameters": {}}}],
         )
-        monkeypatch.setattr(model_tools, "handle_function_call", slow_local)
+        monkeypatch.setattr("tools.calls.handle_function_call", slow_local)
         monkeypatch.setenv(BRIDGE_SOCKET_ENV, bridge.socket_path)
         monkeypatch.setenv(BRIDGE_TOKEN_ENV, bridge.token)
         try:
@@ -611,7 +605,7 @@ class TestLocalToolsHoldTheLine:
         import json as _json
 
         import mcp.server as mcp_server
-        import model_tools
+        from tools import schemas as model_tools
         from agent.transports import hermes_tools_mcp_server as m
         from agent.transports.hermes_tool_bridge import (
             BRIDGE_SOCKET_ENV, BRIDGE_TOKEN_ENV, ToolBridge,
@@ -622,13 +616,11 @@ class TestLocalToolsHoldTheLine:
         bridge.start()
         monkeypatch.setattr(mcp_server, "MCPServer", _RecordingServer)
         monkeypatch.setattr(m, "discover_external_mcp_servers", lambda: [])
-        monkeypatch.setattr(
-            model_tools, "get_tool_definitions",
+        monkeypatch.setattr("tools.schemas.get_tool_definitions",
             lambda **kw: [{"type": "function",
                            "function": {"name": "terminal", "parameters": {}}}],
         )
-        monkeypatch.setattr(
-            model_tools, "handle_function_call", lambda *a, **k: pytest.fail("the tool ran"))
+        monkeypatch.setattr("tools.calls.handle_function_call", lambda *a, **k: pytest.fail("the tool ran"))
         monkeypatch.setenv(BRIDGE_SOCKET_ENV, bridge.socket_path)
         monkeypatch.setenv(BRIDGE_TOKEN_ENV, bridge.token)
         try:
@@ -665,14 +657,14 @@ class TestTheChildSeesWhatHermesWouldShow:
 
     def _build(self, monkeypatch, names, *, server_cls=_RecordingServer):
         import mcp.server as mcp_server
-        import model_tools
+        from tools import schemas as model_tools
         from agent.transports import hermes_tools_mcp_server as m
         from agent.transports.hermes_tool_bridge import (
             BRIDGE_SOCKET_ENV, BRIDGE_TOKEN_ENV, BRIDGE_TOOLS_ENV,
         )
         monkeypatch.setattr(mcp_server, "MCPServer", server_cls)
         monkeypatch.setattr(m, "discover_external_mcp_servers", lambda: [])
-        monkeypatch.setattr(model_tools, "get_tool_definitions", lambda **kw: self._defs(names))
+        monkeypatch.setattr("tools.schemas.get_tool_definitions", lambda **kw: self._defs(names))
         for var in (BRIDGE_SOCKET_ENV, BRIDGE_TOKEN_ENV, BRIDGE_TOOLS_ENV):
             monkeypatch.delenv(var, raising=False)
         return m._build_server("claude-code")

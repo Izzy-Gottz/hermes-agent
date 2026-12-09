@@ -14,7 +14,7 @@ import pytest
 
 from tools import tool_pins
 from tools.mcp.client import MCPServerTask
-from tools.mcp_tool_registration import (
+from tools.mcp.registration import (
     _cached_tools, _deregister_mcp_tool_all_scopes, _register_from_cache_sync, _register_server_tools)
 from tools.deferral import (
     BRIDGE_TOOL_NAMES, ToolSearchConfig, assemble_tool_defs, is_deferrable_tool_name, resolve_underlying_call)
@@ -137,7 +137,7 @@ def test_bridge_and_list_agree_a_pinned_tool_is_direct(server_factory):
 
 def test_schema_cache_round_trip_keeps_the_mark():
     [stand_in] = _cached_tools([{"name": "X", "inputSchema": {}, "_meta": {tool_pins.ALWAYS_LOAD_META_KEY: True}}])
-    from tools.mcp_tool_registration import _tool_marks_always_load
+    from tools.mcp.registration import _tool_marks_always_load
     assert _tool_marks_always_load(stand_in)
     [plain] = _cached_tools([{"name": "Y", "inputSchema": {}}])
     assert not _tool_marks_always_load(plain)

@@ -906,7 +906,7 @@ class TestHandoff:
         assert "did not guess" in out["error"] and "url=" in out["error"]
 
     def test_it_is_registered_in_the_browser_toolset(self):
-        import toolsets
+        from tools import toolsets
         from tools import browser_handoff_tool  # noqa: F401 (registers)
         from tools.registry import registry
         assert "browser_handoff" in toolsets.TOOLSETS["browser"]["tools"]
@@ -1442,7 +1442,7 @@ class TestGroundedWords:
     def test_no_tool_text_tells_the_model_to_send_the_person_to_their_device(self):
         from tools import browser_handoff_tool as bh
         from tools import browser_vault_tool as vt
-        import model_tools
+        from tools import schemas as model_tools
         texts = [vt.BROWSER_VAULT_ENTER_CODE_SCHEMA["description"], bh.BROWSER_HANDOFF_SCHEMA["description"],
                  bu._HELPERS_DIGEST, model_tools._VAULT_NO_PASSWORD_NOTE, open(vt.__file__).read()]
         for t in texts:
@@ -1451,7 +1451,7 @@ class TestGroundedWords:
 
     def test_the_input_tool_note_routes_a_code_the_person_says_to_the_vault(self):
         """The note on the input tool used to forbid accepting a code "even if the user shows it"."""
-        import model_tools
+        from tools import schemas as model_tools
         assert "source='person'" in model_tools._VAULT_NO_PASSWORD_NOTE
 
 
