@@ -627,14 +627,39 @@ def _may_mint_for(agent) -> bool:
     return str(getattr(agent, "_gateway_session_key", "") or "").strip() in allowed
 
 
+#: Platforms whose sessions are not a person's chat: the local CLI/TUI, the
+#: API socket a host app owns (its one-off requests open a session each),
+#: machine-made traffic, and delegated children.
+_NOT_A_CHAT_PLATFORMS = frozenset({"api_server", "local", "cron", "webhook", "subagent"})
+
+
+def _keep_warm_chats() -> bool:
+    """``claude_code.keep_warm_chats`` (default false: upstream's plain LRU)."""
+    value = _claude_code_config().get("keep_warm_chats", False)
+    return value is True or (isinstance(value, str) and value.strip().lower() in ("true", "yes", "1", "on"))
+
+
+def _is_chat(agent) -> bool:
+    """A conversation that arrived from a chat app (Telegram, WhatsApp, a
+    relay, ...). Its gateway session key carries the chat id, so
+    ``prewarm_session_keys`` cannot name it; the platform can."""
+    platform = getattr(agent, "platform", None)
+    name = str(getattr(platform, "value", platform) or "").strip()
+    return bool(name) and name not in _NOT_A_CHAT_PLATFORMS
+
+
 def _kept_warm(agent) -> bool:
-    """Whether ``agent`` is a conversation the host named in
-    ``prewarm_session_keys`` — and so evicted last. Unset names nobody, which
-    is the plain LRU there was before. Never a lane or a subagent: those
-    borrow a conversation's key without being it."""
-    if _prewarm_session_keys_from_config() is None:
-        return False
+    """Whether ``agent`` is a conversation the host asked to keep warm — and
+    so evicted last: one named in ``prewarm_session_keys``, or, with
+    ``keep_warm_chats``, any chat-app conversation. Neither set names nobody,
+    which is the plain LRU there was before. Never a lane or a subagent: those
+    borrow a conversation's key without being it. Keeping a chat warm never
+    mints a spare for it (that stays ``prewarm_session_keys``' alone)."""
     if not _is_live_turn(agent) or _is_subagent(agent):
+        return False
+    if _keep_warm_chats() and _is_chat(agent):
+        return True
+    if _prewarm_session_keys_from_config() is None:
         return False
     return _may_mint_for(agent)
 

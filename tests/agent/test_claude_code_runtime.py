@@ -330,6 +330,63 @@ class TestRegistryHardening:
         with rt._REGISTRY_LOCK:
             assert set(rt._REGISTRY) == {"L2", "L3"}
 
+    def test_keep_warm_chats_evicts_the_one_offs_before_a_chat(self, monkeypatch):
+        """Memoe: a host app's one-off requests each open a session. With
+        ``keep_warm_chats`` a Telegram conversation outlives them in a full
+        registry instead of being the least recently used."""
+        cfg = rt._claude_code_config()
+        monkeypatch.setattr(rt, "_claude_code_config",
+                            lambda: {**cfg, "max_sessions": 2, "keep_warm_chats": True})
+        chat = _agent("TG")
+        chat.platform = "telegram"
+        _turn(chat)
+        chat_session = chat._claude_code_session
+        for i in range(3):
+            one_off = _agent(f"app-{i}")
+            one_off.platform = "api_server"
+            _turn(one_off)
+        assert chat_session.is_alive()
+        with rt._REGISTRY_LOCK:
+            assert "TG" in rt._REGISTRY and rt._REGISTRY["TG"].kept_warm
+
+    def test_without_keep_warm_chats_a_chat_is_plain_lru(self, monkeypatch):
+        """Absent key: upstream's behaviour, the chat is evicted like any other."""
+        cfg = rt._claude_code_config()
+        monkeypatch.setattr(rt, "_claude_code_config", lambda: {**cfg, "max_sessions": 2})
+        chat = _agent("TG")
+        chat.platform = "telegram"
+        _turn(chat)
+        chat_session = chat._claude_code_session
+        for i in range(2):
+            one_off = _agent(f"app-{i}")
+            one_off.platform = "api_server"
+            _turn(one_off)
+        assert not chat_session.is_alive()
+
+    def test_keep_warm_chats_names_only_live_chat_conversations(self, monkeypatch):
+        cfg = rt._claude_code_config()
+        monkeypatch.setattr(rt, "_claude_code_config", lambda: {**cfg, "keep_warm_chats": True})
+
+        def agent(platform, **extra):
+            a = _agent("x")
+            a.platform = platform
+            for k, v in extra.items():
+                setattr(a, k, v)
+            return a
+
+        for chat in ("telegram", "whatsapp", "relay", "slack", "signal"):
+            assert rt._kept_warm(agent(chat)), chat
+        for not_chat in ("api_server", "local", "cron", "webhook", "subagent", "", None):
+            assert not rt._kept_warm(agent(not_chat)), not_chat
+        assert not rt._kept_warm(agent("telegram", _claude_code_lane="review"))
+        assert not rt._kept_warm(agent("telegram", _parent_session_id="parent"))
+        # Keeping a chat warm never lets it mint a spare.
+        monkeypatch.setattr(rt, "_claude_code_config",
+                            lambda: {**cfg, "keep_warm_chats": True, "prewarm_session_keys": ["moe"]})
+        assert not rt._may_mint_for(agent("telegram"))
+        monkeypatch.setattr(rt, "_claude_code_config", lambda: dict(cfg))
+        assert not rt._kept_warm(agent("telegram"))
+
     def test_dead_subagent_entries_never_evict_the_live_parent(self, monkeypatch):
         """Every subagent is its own session and delegate_task closes its
         child when it finishes — leaving a husk in the registry that owns no
