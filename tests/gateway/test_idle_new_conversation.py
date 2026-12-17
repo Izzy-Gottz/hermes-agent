@@ -80,3 +80,24 @@ def test_the_key_is_read_from_config_and_bounded():
     assert GatewayConfig.from_dict({"gateway": {"idle_new_conversation_hours": 3}}).idle_new_conversation_hours == 3
     assert GatewayConfig.from_dict({"idle_new_conversation_hours": "nonsense"}).idle_new_conversation_hours == 0
     assert GatewayConfig.from_dict({"idle_new_conversation_hours": -4}).idle_new_conversation_hours == 0
+
+
+import pytest
+from pathlib import Path
+
+from gateway.config import load_gateway_config
+
+
+@pytest.mark.parametrize("yaml_text", [
+    "gateway:\n  idle_new_conversation_hours: 6\n  service_install_choice: decline\n",  # what Memoe writes
+    "idle_new_conversation_hours: 6\n",
+])
+def test_the_key_reaches_the_loaded_gateway_config(tmp_path, monkeypatch, yaml_text):
+    """The real startup path, not from_dict: load_gateway_config builds gw_data flat and forwards
+    only the keys config_loader bridges. Before the bridge named this key, a config.yaml saying
+    ``gateway.idle_new_conversation_hours: 6`` loaded as 0.0 and the idle reset never ran."""
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    assert load_gateway_config().idle_new_conversation_hours == 0
+    (tmp_path / "config.yaml").write_text(yaml_text, encoding="utf-8")
+    assert load_gateway_config().idle_new_conversation_hours == 6

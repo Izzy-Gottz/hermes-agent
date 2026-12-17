@@ -107,6 +107,10 @@ _TOPLEVEL_BRIDGE: tuple = (
         "reset_triggers", "always_log_local", "write_sessions_json", "loop_watchdog",
         "loop_watchdog_probe_interval_s", "loop_watchdog_probe_timeout_s", "loop_watchdog_max_strikes",
         "filter_silence_narration", "session_store_max_age_days",
+        # Memoe: written as ``gateway.idle_new_conversation_hours`` by Memoe's configure-hermes.py and the
+        # away machine's boot script. Unbridged, the nested form never reached from_dict and the idle reset
+        # loaded as 0.0 (off) on every install that had set it.
+        "idle_new_conversation_hours",
     ),
     ("unauthorized_dm_behavior", "unauthorized_dm_behavior", "presence", None, _dm_behavior_choice),
     *_presence("unauthorized_dm_decline_message"),
