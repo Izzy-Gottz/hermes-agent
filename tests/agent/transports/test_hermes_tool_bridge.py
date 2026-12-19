@@ -88,6 +88,45 @@ class TestNames:
         assert "cronjob_manage" in BRIDGED_TOOLS
         assert "cronjob_manage" not in AGENT_LOOP_TOOLS
 
+    def test_vision_analyze_goes_home_because_the_cli_lane_needs_the_credential(self):
+        """Moe, 2026-12-19: every picture the assistant tried to look at failed.
+        vision_analyze ran in the MCP server, where the pinned auxiliary
+        provider had no balance and the CLI rescue refused for want of the
+        Hermes-owned token this process never has. At home the rescue runs."""
+        from agent.transports.hermes_tools_mcp_server import AGENT_LOOP_TOOLS
+
+        assert "vision_analyze" in BRIDGED_TOOLS
+        assert "vision_analyze" not in AGENT_LOOP_TOOLS
+
+    def test_an_image_looked_at_from_inside_the_server_goes_home_too(self, tmp_path, monkeypatch):
+        """computer_use calls vision_analyze_tool in-process, past the MCP
+        dispatch that forwards the model's own calls: the function itself
+        goes home, with the question unwrapped so it is not worded twice."""
+        import asyncio
+        from tools import vision_tools
+
+        seen = []
+        b = ToolBridge(lambda tool, args: seen.append((tool, args)) or "described at home",
+                       directory=str(tmp_path))
+        b.start()
+        try:
+            for k, v in _env(b).items():
+                monkeypatch.setenv(k, v)
+            out = asyncio.run(vision_tools.vision_analyze_tool(
+                "/tmp/shot.png", vision_tools._FULL_PROMPT_PREFIX + "is the button blue?"))
+        finally:
+            b.close()
+        assert out == "described at home"
+        assert seen == [("vision_analyze", {"image_url": "/tmp/shot.png", "question": "is the button blue?"})]
+
+    def test_without_a_bridge_vision_runs_where_it_is(self, monkeypatch):
+        import asyncio
+        from tools import vision_tools
+
+        for k in ("HERMES_TOOL_BRIDGE_SOCKET", "HERMES_TOOL_BRIDGE_TOKEN"):
+            monkeypatch.delenv(k, raising=False)
+        assert asyncio.run(vision_tools._vision_at_home("/tmp/x.png", "q", None, None)) is None
+
 
 class TestRoundTrip:
     def test_a_call_reaches_the_dispatcher_and_the_result_comes_back(self, bridge):

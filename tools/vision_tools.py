@@ -890,11 +890,46 @@ async def _run_analysis(
                     logger.warning("Could not delete temporary file: %s", cleanup_error, exc_info=True)
 
 
+_FULL_PROMPT_PREFIX = ("Fully describe and explain everything about this image, then answer the "
+                       "following question:\n\n")
+
+
+async def _vision_at_home(image_url: str, user_prompt: str, model: str | None,
+                          region: Optional[list]) -> Optional[str]:
+    """In the hermes-tools MCP server, run the call on the agent's own process instead.
+
+    That process holds the Hermes-owned Claude Code token the CLI vision lane
+    needs; this one is kept without it by design (``hermes_tool_bridge``,
+    ``HOME_ONLY_TOOLS``). Returns None — analyse here — when there is no bridge
+    (the gateway itself, a plain CLI run) or it does not carry vision_analyze."""
+    try:
+        from agent.transports.hermes_tool_bridge import bridged_tool_names, call_bridged_tool
+    except Exception:
+        return None
+    if "vision_analyze" not in bridged_tool_names():
+        return None
+    # The handler at home words the request itself; hand it the question, not
+    # a prompt it would wrap a second time.
+    question = user_prompt
+    if question.startswith(_FULL_PROMPT_PREFIX):
+        question = question[len(_FULL_PROMPT_PREFIX):]
+    args: dict = {"image_url": image_url, "question": question}
+    if model:
+        args["model"] = model
+    if region:
+        args["region"] = region
+    return await asyncio.to_thread(call_bridged_tool, "vision_analyze", args)
+
+
 async def vision_analyze_tool(
     image_url: str, user_prompt: str, model: str | None = None,
     task_id: Optional[str] = None, region: Optional[list] = None) -> str:
     """Describe an image (URL, local path, data: URL) with the auxiliary vision LLM. ``user_prompt``
     is pre-formatted by the caller. Temp images live under $HERMES_HOME/cache/vision/."""
+    home = await _vision_at_home(image_url, user_prompt, model, region)
+    if home is not None:
+        return home
+
     async def stage(prompt: str, debug_call_data: dict, temp_paths: list) -> tuple:
         prepared = await _prepare_image(image_url, task_id, region, validate_decode=False)
         temp_paths.append(prepared.path)
@@ -1026,9 +1061,7 @@ async def _handle_vision_analyze(args: dict[str, Any], **kw: Any) -> str:
         return await _vision_analyze_native(image_url, question, task_id=task_id, region=region)
 
     # Legacy path: aux LLM describes the image and we return its text.
-    full_prompt = (
-        "Fully describe and explain everything about this image, then answer the "
-        f"following question:\n\n{question}")
+    full_prompt = _FULL_PROMPT_PREFIX + question
     model = _configured_aux_model(("vision",), ("AUXILIARY_VISION_MODEL",))
     return await vision_analyze_tool(image_url, full_prompt, model, task_id=task_id, region=region)
 

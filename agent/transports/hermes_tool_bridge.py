@@ -120,7 +120,17 @@ DEFAULT_TIMEOUT_SECONDS = 1500.0
 #: They are not agent-loop tools — ``handle_function_call`` runs them anywhere,
 #: and a runtime with no bridge (codex) keeps them local — so they are listed
 #: apart: ``BRIDGED_TOOLS`` is the agent-loop four plus these.
-HOME_ONLY_TOOLS: tuple[str, ...] = ("cronjob_manage",)
+#:
+#: ``vision_analyze`` for the same reason again: the vision lane that serves a
+#: Claude Code brain is the sealed CLI, and it needs the Hermes-owned token
+#: this process does not have. Run here, every image fell to the pinned
+#: auxiliary provider alone; on the owner's Mac that was an empty DeepSeek
+#: balance, and the assistant could not look at a single picture (Moe,
+#: 2026-12-19: "402 Insufficient Balance" then "no Hermes-owned Claude Code
+#: token"). At home the same call reaches the CLI rescue. Tools that look at
+#: an image from inside this process (computer_use) go home through
+#: ``vision_analyze_tool`` itself.
+HOME_ONLY_TOOLS: tuple[str, ...] = ("cronjob_manage", "vision_analyze")
 BRIDGED_TOOLS: tuple[str, ...] = ("todo_list", "memory", "session_search", "delegate_task",
                                   *HOME_ONLY_TOOLS)
 #: Not a tool: a question the MCP server asks the process that owns the turn — "was this turn started
