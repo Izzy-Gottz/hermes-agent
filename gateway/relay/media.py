@@ -53,6 +53,11 @@ _UPLOAD_RETRY_STATUSES = frozenset({403, 408, 429, 500, 502, 503, 504})
 _MEDIA_USER_AGENT = "HermesAgent-Relay/1.0 (+https://github.com/NousResearch/hermes-agent)"
 
 
+def _is_loopback(url: str) -> bool:
+    host = (urllib.parse.urlsplit(url).hostname or "").lower()
+    return host in ("localhost", "127.0.0.1", "::1")
+
+
 def media_base_url(relay_dial_url: str) -> str:
     """Map the ``ws(s)://…/relay`` dial URL to the ``http(s)://…`` connector base."""
     raw = (relay_dial_url or "").strip().rstrip("/")
@@ -67,18 +72,32 @@ def media_base_url(relay_dial_url: str) -> str:
 class RelayMediaClient:
     """Authenticated client for the connector's ``/relay/media`` routes."""
 
-    def __init__(self, base_url: str, gateway_id: Optional[str], secret: Optional[str]) -> None:
+    def __init__(self, base_url: str, gateway_id: Optional[str], secret: Optional[str],
+                 auth_mode: str = "token") -> None:
         self._base_url = base_url.rstrip("/")
         self._gateway_id = gateway_id or ""
         self._secret = secret or ""
+        # Memoe (2026-12-22): the connector stores only a digest of the secret
+        # and so verifies the raw bearer, never the signed token (see
+        # ``relay_upgrade_auth_mode``). The WS upgrade honoured that; this
+        # client did not, so every re-host download was refused and -- with no
+        # GATEWAY_RELAY_ID, which raw mode never needs -- the client was not
+        # even built, and relayed photos and voice notes were dropped.
+        self._raw = (auth_mode or "").strip().lower() == "raw"
         self._warned_foreign_rehosts: set[tuple] = set()
 
     @property
     def enabled(self) -> bool:
         """True when the client can authenticate (per-gateway creds present)."""
+        if self._raw:
+            return bool(self._base_url and self._secret)
         return bool(self._base_url and self._gateway_id and self._secret)
 
     def _bearer(self) -> str:
+        if self._raw:
+            if not self._base_url.startswith("https://") and not _is_loopback(self._base_url):
+                raise RuntimeError("a raw relay bearer is never sent over cleartext")
+            return self._secret
         return make_upgrade_token(self._gateway_id, self._secret)
 
     def is_relay_media_url(self, url: str) -> bool:

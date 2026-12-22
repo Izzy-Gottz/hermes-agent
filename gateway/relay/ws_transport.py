@@ -23,7 +23,7 @@ from typing import Any, Awaitable, Callable, Dict, List, Optional
 
 from gateway.platforms.event import MessageEvent, MessageType, clean_attachment_filename
 from gateway.session import SessionSource
-from gateway.relay import inbound_seal
+from gateway.relay import inbound_seal, sealed_attachments
 from gateway.relay.descriptor import CapabilityDescriptor
 from gateway.relay.transport import InboundHandler, RelayCredentialsMissing
 
@@ -265,6 +265,18 @@ def _platform_from_wire(value: Any) -> Any:
     return Platform.RELAY
 
 
+def _connector_media_base() -> str:
+    """The http(s) origin of the connector this gateway dials ('' when none)."""
+    try:
+        from gateway.relay import relay_url
+        from gateway.relay.media import media_base_url
+
+        url = relay_url()
+        return media_base_url(url) if url else ""
+    except Exception:  # noqa: BLE001 - a missing relay config resolves nothing
+        return ""
+
+
 def _event_from_wire(raw: dict[str, Any]) -> MessageEvent:
     """Rebuild a MessageEvent from the connector's normalized inbound payload (§3).
     Unknown platforms fall back to RELAY, unknown message types to TEXT."""
@@ -317,6 +329,19 @@ def _event_from_wire(raw: dict[str, Any]) -> MessageEvent:
     # frame that cannot be delivered; `_on_frame` logs and drops that one
     # rather than handing the model an empty message.
     text = inbound_seal.resolve_text(raw)
+    # Memoe carries attachments inside the sealed words so a redelivery from
+    # its row keeps them (gateway/relay/sealed_attachments.py).
+    text, sealed_media = sealed_attachments.split(text, _connector_media_base())
+    if sealed_media:
+        raw = dict(raw)
+        raw["media_urls"] = list(raw.get("media_urls") or []) + [a.url for a in sealed_media]
+        raw["media"] = list(raw.get("media") or []) + [
+            {"url": a.url, "mime": a.mime, "filename": a.name} for a in sealed_media]
+        if (raw.get("message_type") or "text") == "text":
+            try:
+                msg_type = MessageType(sealed_attachments.message_type(sealed_media))
+            except ValueError:
+                pass
     if platform_enum == Platform.SLACK:
         # Slack slash text arrives over the relay bypassing the native command
         # callback; normalize at the wire boundary so adapter gates see the real

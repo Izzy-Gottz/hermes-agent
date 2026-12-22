@@ -1638,14 +1638,15 @@ class RelayAdapter(RelayAuthLifecycleMixin, RelayDiscordInteractionMixin, BasePl
         if self._media_client is not None:
             return self._media_client
         try:
-            from gateway.relay import relay_connection_auth, relay_url
+            from gateway.relay import relay_connection_auth, relay_upgrade_auth_mode, relay_url
             from gateway.relay.media import media_base_url
 
             url = relay_url()
             gateway_id, secret = relay_connection_auth()
             if not url:
                 return None
-            client = RelayMediaClient(media_base_url(url), gateway_id, secret)
+            client = RelayMediaClient(media_base_url(url), gateway_id, secret,
+                                      auth_mode=relay_upgrade_auth_mode())
             if not client.enabled:
                 return None
             self._media_client = client
