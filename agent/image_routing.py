@@ -359,7 +359,21 @@ def _probe_ollama(provider: str, model: str, cfg: Optional[dict[str, Any]]) -> O
 
 # Capability probes after the config override, in priority order; each returns
 # True/False or None (unknown → next probe). Exceptions are logged and treated as None.
+def _probe_cli_subscription(provider: str, model: str, cfg: Optional[dict[str, Any]]) -> Optional[bool]:
+    """The Claude Code CLI brain reads images: every model it serves is a Claude
+    model, and its transport forwards image parts as stream-json image blocks and
+    tool-result images as MCP ``ImageContent``. No catalog knows the provider id
+    (models.dev lists ``anthropic``, and the CLI takes aliases like ``opus``), so
+    without this every image on a Claude plan went the ``text`` route: a photo the
+    person attached arrived as a path plus "use vision_analyze", and that tool was
+    hidden because its own gate asks this same question. The model never saw it."""
+    from agent.claude_code_vision import serves_vision_for
+
+    return True if serves_vision_for(provider) else None
+
+
 _VISION_PROBES: tuple[tuple[str, Callable[..., Optional[bool]]], ...] = (
+    ("cli subscription", _probe_cli_subscription),
     ("managed-runtime caps lookup", _probe_managed_runtime),
     ("caps lookup", _probe_models_dev),
     ("nous catalog lookup", _probe_nous_catalog),

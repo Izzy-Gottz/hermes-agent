@@ -828,3 +828,40 @@ class TestClaudeOpusImageRoutingVariants:
         }
         with patch("agent.models_dev.fetch_models_dev", return_value={}):
             assert decide_image_input_mode("claude-oauth", "claude-opus-4-8", merged_cfg) == "text"
+
+
+# ─── Claude Code CLI brain (a Claude plan) ───────────────────────────────────
+
+
+class TestClaudeCodeCliSeesImages:
+    """On a Claude plan the provider id is ``claude-code-cli`` and the model an alias
+    (``opus``) that no catalog knows. Before the CLI probe both resolved to unknown, so
+    a photo went the ``text`` route and ``vision_analyze`` was hidden by the same verdict:
+    the brain answered "I can't view photos" with a model that reads them."""
+
+    @pytest.mark.parametrize("provider", ["claude-code-cli", "claude-code", "Claude-Code-CLI"])
+    @pytest.mark.parametrize("model", ["opus", "sonnet", "haiku", "claude-opus-4-8"])
+    def test_every_cli_model_reads_images(self, provider, model):
+        assert _lookup_supports_vision(provider, model, {}) is True
+        assert decide_image_input_mode(provider, model, {}) == "native"
+
+    def test_the_native_tool_lane_opens_so_vision_analyze_is_offered(self):
+        from tools.vision_tools import _native_tool_result_images
+
+        assert _native_tool_result_images("claude-code-cli", "opus", {}) is True
+
+    def test_the_person_can_still_choose_text(self):
+        cfg = {"agent": {"image_input_mode": "text"}}
+        assert decide_image_input_mode("claude-code-cli", "opus", cfg) == "text"
+
+    def test_a_config_override_still_wins(self):
+        cfg = {"model": {"provider": "claude-code-cli", "default": "opus", "supports_vision": False}}
+        with patch("agent.image_routing._supports_vision_override", return_value=False):
+            assert _lookup_supports_vision("claude-code-cli", "opus", cfg) is False
+
+    def test_other_providers_are_not_claimed(self):
+        with patch("agent.image_routing._probe_models_dev", return_value=None), \
+             patch("agent.image_routing._probe_nous_catalog", return_value=None), \
+             patch("agent.image_routing._probe_ollama", return_value=None), \
+             patch("agent.image_routing._probe_managed_runtime", return_value=None):
+            assert _lookup_supports_vision("deepseek", "deepseek-chat", {}) is None
