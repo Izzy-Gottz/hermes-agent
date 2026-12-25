@@ -5,11 +5,10 @@
 //
 //     A tab is Moe's if and only if it sits in a group this extension created.
 //
-// Moe opens its tabs in that group, in a window of Moe's own behind the person's,
-// so the person's window keeps focus (a never-shown background tab in their own
-// window stalls: measured on Chrome 153). Nothing here ever focuses a window. The person can drag any tab INTO the group to share it with
-// Moe ("look at this"), and drag a tab OUT to take it back — the debugger lets
-// go the moment it leaves. Every command naming a tab outside the group is
+// Moe opens its tabs in that group, in the window the person already has open, behind
+// the tab they are on. Nothing here ever focuses a window or switches the person's tab.
+// The person can drag any tab INTO the group to share it with Moe ("look at this"), and
+// drag a tab OUT to take it back — the debugger lets go the moment it leaves. Every command naming a tab outside the group is
 // refused here, before chrome.debugger is ever called.
 //
 // Input is chrome.debugger (CDP Input.dispatchMouseEvent / dispatchKeyEvent),
@@ -82,12 +81,11 @@ async function requireOwned(tabId) {
   }
 }
 
-async function groupInWindow(windowId) {
+async function moeGroup() {
+  // The group Moe already has, wherever the person has put it: they may have dragged it into
+  // another window, and new tabs follow it there.
   for (const gid of await ownedGroupIds()) {
-    try {
-      const g = await chrome.tabGroups.get(gid);
-      if (g.windowId === windowId) return gid;
-    } catch { await forgetGroup(gid); }
+    try { return await chrome.tabGroups.get(gid); } catch { await forgetGroup(gid); }
   }
   return null;
 }
@@ -143,41 +141,38 @@ async function targetIdFor(tabId) {
 
 // ---- operations the host may ask for ----------------------------------------
 
-async function moeWindow() {
-  const { moeWindow: id } = await chrome.storage.session.get("moeWindow");
-  if (typeof id !== "number") return null;
-  try { return await chrome.windows.get(id); } catch { return null; }
+async function personsWindow() {
+  // The browser window the person used last in this profile: never a popup or an app window, never
+  // Incognito. Null when the profile has no such window open.
+  const usable = (w) => w && w.type === "normal" && !w.incognito;
+  try {
+    const w = await chrome.windows.getLastFocused({ windowTypes: ["normal"] });
+    if (usable(w)) return w;
+  } catch { /* none focused yet */ }
+  return (await chrome.windows.getAll({ windowTypes: ["normal"] })).find(usable) || null;
 }
 
 async function createTab({ url = "about:blank" }) {
-  // Owner's decision (2026-09-23): Moe's group lives in a window of its own, behind the
-  // person's. Its tab is that window's active tab, so Chrome renders it (loads, input and
-  // screenshots work) while the person's window keeps focus.
+  // Owner's decision (2026-12-25, replacing 2026-09-23's window of Moe's own): Moe's group sits in
+  // the window the person already has open. The tab is never made active, so the page they are on
+  // stays in front; attach() keeps a background tab working.
   if (!urlAllowed(url)) throw refuseUrl(url);
+  const group = await moeGroup();
+  const win = group ? { id: group.windowId } : await personsWindow();
   let tab;
-  const win = await moeWindow();
   if (win) {
-    tab = await chrome.tabs.create({ windowId: win.id, url: "about:blank", active: true });
+    tab = await chrome.tabs.create({ windowId: win.id, url: "about:blank", active: false });
   } else {
-    // macOS raises a new window even with focused:false (measured: it came up first in the
-    // window stack). If the person was in Chrome, hand their window straight back; if they
-    // were in another app, Chrome was not focused and nothing is touched.
-    let before = null;
-    try { before = await chrome.windows.getLastFocused({ windowTypes: ["normal"] }); } catch { /* none */ }
+    // Chrome is running with no window in this profile: there is nothing to open a tab in.
     const w = await chrome.windows.create({ url: "about:blank", focused: false, width: 1280, height: 900 });
-    await chrome.storage.session.set({ moeWindow: w.id });
-    if (before && before.focused) {
-      try { await chrome.windows.update(before.id, { focused: true }); } catch { /* closed meanwhile */ }
-    }
     tab = w.tabs[0];
   }
-  let gid = await groupInWindow(tab.windowId);
-  if (gid == null) {
-    gid = await chrome.tabs.group({ tabIds: [tab.id], createProperties: { windowId: tab.windowId } });
-    await chrome.tabGroups.update(gid, { title: GROUP_TITLE, color: GROUP_COLOR });
-    await rememberGroup(gid);
+  if (group) {
+    await chrome.tabs.group({ tabIds: [tab.id], groupId: group.id });
   } else {
-    await chrome.tabs.group({ tabIds: [tab.id], groupId: gid });
+    const gid = await chrome.tabs.group({ tabIds: [tab.id], createProperties: { windowId: tab.windowId } });
+    await rememberGroup(gid);
+    await chrome.tabGroups.update(gid, { title: GROUP_TITLE, color: GROUP_COLOR });
   }
   // A freshly created tab can sit "loading" with no committed document (Runtime.evaluate then
   // never answers) until something navigates it; a debugger navigation commits it.
@@ -203,6 +198,11 @@ async function attach({ tabId }) {
   if (!attached.has(tabId)) {
     await chrome.debugger.attach({ tabId }, "1.3");
     attached.add(tabId);
+    // Moe's tab is behind the one the person is looking at, and Chrome does not draw a hidden tab:
+    // measured on Chrome for Testing (2026-12-25), clicks and scrolling never answer and keys are
+    // dropped. This makes the page act as if it were in front, also with the window minimised, and
+    // it ends when the debugger lets go. It focuses nothing.
+    await chrome.debugger.sendCommand({ tabId }, "Emulation.setFocusEmulationEnabled", { enabled: true });
   }
   return {};
 }

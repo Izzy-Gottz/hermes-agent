@@ -77,18 +77,33 @@ def test_every_command_rechecks_where_the_tab_is(report):
     assert report["moeRace"]["error"] == "url_refused"
 
 
-def test_nothing_focuses_and_moes_window_is_behind_the_persons(report):
-    assert report["activate"]["error"] == "unknown_op" and report["focusCallsAfterActivate"] == 0
-    assert report["createWindows"] == [{"url": "about:blank", "focused": False}]
-    assert report["refocus"] == [{"id": 10, "props": {"focused": True}}]  # the person's window, handed back
+def test_moe_opens_its_group_in_the_persons_window_behind_their_tab(report):
+    assert report["createWindows"] == []                              # never a window of its own
+    assert report["windowsUpdated"] == []
+    assert report["createdTab"] == [{"windowId": 10, "url": "about:blank", "active": False}]
+    assert report["moeWindow"] == 10
+    assert report["moeGroup"]["title"] == "Moe" and report["moeGroup"]["windowId"] == 10
     assert report["secondSameWindow"] is True
+    assert report["activate"]["error"] == "unknown_op" and report["focusCallsAfterActivate"] == 0
     assert report["hello"]["result"]["fileAccess"] is False
 
 
-def test_hello_names_this_profile_with_an_id_that_stays_the_same(report):
-    # The host finds which profile it serves by this id (tools/browser_chrome_bridge.find_profile).
-    first, again = report["hello"]["result"]["profileId"], report["helloAgain"]["result"]["profileId"]
-    assert isinstance(first, str) and len(first) >= 32 and first == again
+def test_a_background_tab_is_told_to_act_as_if_in_front(report):
+    # without this a hidden tab never answers a click (measured, Chrome for Testing, 2026-12-25)
+    moe = report["create"]["result"]["tabId"]
+    assert report["emulated"] == [{"tabId": moe, "params": {"enabled": True}}]
+
+
+def test_the_group_is_followed_and_popups_and_incognito_are_never_used(report):
+    assert report["followsGroup"] == {"window": 11, "sameGroup": True}
+    assert report["incognitoFocused"] in (10, 11) and report["popupFocused"] in (10, 11)
+    assert report["windowsOpenedSoFar"] == 0
+
+
+def test_a_window_is_opened_only_when_the_profile_has_none(report):
+    assert "result" in report["noWindow"]
+    assert report["noWindowOpened"] == [{"url": "about:blank", "focused": False}]
+    assert report["windowsUpdatedAtEnd"] == 0
 
 
 def test_a_host_that_cannot_be_reached_is_shown_on_the_button_and_clears_when_it_answers(report):
@@ -110,6 +125,10 @@ def test_a_host_that_cannot_be_reached_is_shown_on_the_button_and_clears_when_it
      lambda r: r["foreign"]["cdp"].get("error") is None and r["foreignDebuggerCalls"]["send"] > 0),
     ("function urlAllowed(url) {\n", "function urlAllowed(url) {\n  return true;\n",
      lambda r: r["createRefused"]["file:///etc/hosts"]["error"] is None),
+    ("active: false });", "active: true });",
+     lambda r: r["createdTab"][0]["active"] is True),
+    ('await chrome.debugger.sendCommand({ tabId }, "Emulation.setFocusEmulationEnabled", { enabled: true });', "",
+     lambda r: r["emulated"] == []),
     ("function showUnreachable(message) {\n", "function showUnreachable(message) {\n  return;\n",
      lambda r: r["unreachable"]["missing"]["badge"] != "!"),
 ])

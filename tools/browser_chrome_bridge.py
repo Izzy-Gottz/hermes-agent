@@ -14,9 +14,9 @@ unchanged. The relay emulates the handful of browser-level ``Target.*`` calls th
 harness makes and forwards page-session commands to ``chrome.debugger``:
 
 * ``Target.getTargets`` lists ONLY tabs in Moe's group (the extension decides);
-* ``Target.createTarget`` opens the tab in that group, in Moe's own window behind the person's
-  (Chrome stalls never-shown background tabs), and passes :func:`check_url`;
-* ``Target.activateTarget`` is a no-op: Moe's window works unfocused, and a turn must never be
+* ``Target.createTarget`` opens the tab in that group, in the person's own window behind the tab they
+  are on (the extension keeps a background tab drawing), and passes :func:`check_url`;
+* ``Target.activateTarget`` is a no-op: Moe's tab works in the background, and a turn must never be
   able to pull it in front of the person, once or in a loop;
 * page-session commands pass :func:`check_session_method`, an ALLOWLIST of exactly the methods
   browser_harness uses (plus the two the tool description teaches the model), each with its
@@ -300,7 +300,7 @@ class CDPRelay:
             await self.link.request("close", tabId=t["tabId"])
             return {"success": True}
         if method == "Target.activateTarget":
-            # No-op by design: Moe's window works unfocused and must never jump in front of the person.
+            # No-op by design: Moe's tab works in the background and must never jump in front of the person.
             await self._tab_for_target(str(params.get("targetId") or ""))
             return {}
         if method == "Target.getTargetInfo":

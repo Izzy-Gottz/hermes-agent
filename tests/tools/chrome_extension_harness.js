@@ -12,9 +12,9 @@ const NONE = -1;
 // Tab 1 is the person's own tab (no group); everything Moe makes gets ids from 100.
 const tabs = new Map([[1, { id: 1, windowId: 10, groupId: NONE, url: "https://mail.example/inbox", status: "complete" }]]);
 const groups = new Map();
-const windows = new Map([[10, { id: 10, focused: true }]]);
+const windows = new Map([[10, { id: 10, type: "normal", incognito: false, focused: true }]]);
 let nextTab = 100, nextGroup = 500, nextWindow = 20;
-const calls = { attach: [], detach: [], send: [], tabsCreate: [], windowsCreate: [], windowsUpdate: [], tabsUpdate: [] };
+const calls = { emulate: [], attach: [], detach: [], send: [], tabsCreate: [], windowsCreate: [], windowsUpdate: [], tabsUpdate: [] };
 const listeners = {};
 const on = (name) => ({ addListener: (fn) => { (listeners[name] = listeners[name] || []).push(fn); } });
 let hookOnSend = null;
@@ -73,10 +73,15 @@ const chrome = {
   },
   windows: {
     get: async (id) => { if (!windows.has(id)) throw new Error("no window"); return windows.get(id); },
-    getLastFocused: async () => [...windows.values()].find((w) => w.focused) || windows.get(10),
+    getLastFocused: async () => {
+      const w = [...windows.values()].find((x) => x.focused) || [...windows.values()][0];
+      if (!w) throw new Error("No last-focused window");
+      return w;
+    },
+    getAll: async () => [...windows.values()],
     create: async ({ url, focused }) => {
       calls.windowsCreate.push({ url, focused });
-      const w = { id: nextWindow++, focused: false };
+      const w = { id: nextWindow++, type: "normal", incognito: false, focused: false };
       windows.set(w.id, w);
       const t = { id: nextTab++, windowId: w.id, groupId: NONE, url, status: "complete" };
       tabs.set(t.id, t);
@@ -93,6 +98,7 @@ const chrome = {
         const t = tabs.get(tabId);
         return { frameTree: { frame: { id: `T${tabId}`, url: t.shown || t.url, unreachableUrl: t.unreachable } } };
       }
+      if (method === "Emulation.setFocusEmulationEnabled") { calls.emulate.push({ tabId, params }); return {}; }
       calls.send.push({ tabId, method, params });
       if (method === "Page.navigate") tabs.get(tabId).url = params.url;
       if (hookOnSend) hookOnSend(tabId, method, params);
@@ -128,11 +134,15 @@ const sentTo = (tabId) => calls.send.filter((c) => c.tabId === tabId);
   report.hello = await op("hello", {});
   report.helloAgain = await op("hello", {});
 
-  // A Moe tab: its own window, behind the person's (the person's window gets focus handed back).
+  // A Moe tab: in the person's own window, never made active, no window opened or focused.
   report.create = await op("create", { url: "https://example.com/" });
   const moe = report.create.result && report.create.result.tabId;
   report.createWindows = calls.windowsCreate.slice();
-  report.refocus = calls.windowsUpdate.slice();
+  report.windowsUpdated = calls.windowsUpdate.slice();
+  report.createdTab = calls.tabsCreate.slice();
+  report.emulated = calls.emulate.slice();
+  report.moeWindow = tabs.get(moe).windowId;
+  report.moeGroup = { ...groups.get(tabs.get(moe).groupId) };
   report.moeNavigate = sentTo(moe).map((c) => [c.method, c.params && c.params.url]);
 
   // URL policy on createTab.
@@ -195,6 +205,32 @@ const sentTo = (tabId) => calls.send.filter((c) => c.tabId === tabId);
   const second = (await op("create", { url: "https://example.org/" })).result.tabId;
   report.targets = (await op("targets", {})).result.map((t) => t.tabId);
   report.secondSameWindow = tabs.get(second).windowId === tabs.get(moe).windowId;
+
+  // The person drags the group to another window: Moe's next tab joins it there, in the same group.
+  windows.set(11, { id: 11, type: "normal", incognito: false, focused: false });
+  const gid = tabs.get(second).groupId;
+  groups.get(gid).windowId = 11; tabs.get(second).windowId = 11;
+  const third = (await op("create", { url: "https://example.net/" })).result.tabId;
+  report.followsGroup = { window: tabs.get(third).windowId, sameGroup: tabs.get(third).groupId === gid };
+
+  // The person closes the group. The next one opens where they are now; a popup or an Incognito
+  // window is never used even when it is the focused one.
+  const closeGroup = () => { for (const t of [...tabs.values()]) if (t.groupId !== NONE) { groups.delete(t.groupId); tabs.delete(t.id); } };
+  closeGroup();
+  windows.get(10).focused = false;
+  windows.set(12, { id: 12, type: "normal", incognito: true, focused: true });
+  report.incognitoFocused = tabs.get((await op("create", { url: "https://example.net/" })).result.tabId).windowId;
+  closeGroup();
+  windows.set(12, { id: 12, type: "popup", incognito: false, focused: true });
+  report.popupFocused = tabs.get((await op("create", { url: "https://example.net/" })).result.tabId).windowId;
+  report.windowsOpenedSoFar = calls.windowsCreate.length;
+
+  // No window open in this profile: the one case that opens one, still unfocused.
+  closeGroup();
+  windows.clear();
+  report.noWindow = await op("create", { url: "https://example.net/" });
+  report.noWindowOpened = calls.windowsCreate.slice();
+  report.windowsUpdatedAtEnd = calls.windowsUpdate.length;
 
   // When Memoe can't be reached: Chrome says why only in lastError, at onDisconnect. The person
   // must see it on the toolbar button, and it must clear when the host answers again.
